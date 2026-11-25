@@ -17,6 +17,14 @@ export const matchCategories: { value: MatchAgeCategory; label: string }[] = [
 ];
 export const matchCategoryLabel = (c: MatchAgeCategory) => matchCategories.find((x) => x.value === c)?.label ?? c;
 
+/** US-09: filtrele de ocupare. „Aproape pline”: 1–2 locuri libere; „aproape goale”: 1–2 participanți. */
+export type MatchOccupancy = "FREE" | "ALMOST_FULL" | "ALMOST_EMPTY";
+export const matchOccupancies: { value: MatchOccupancy; label: string }[] = [
+  { value: "FREE", label: "Cu locuri libere" },
+  { value: "ALMOST_FULL", label: "Aproape pline" },
+  { value: "ALMOST_EMPTY", label: "Aproape goale" },
+];
+
 /** Categoria din profil (texte din API: „U12”, „Seniori”, „Veterani 35+”) → categoria de meci. */
 export const profileCategoryToMatch: Record<string, MatchAgeCategory> = {
   U12: "U12",

@@ -297,3 +297,68 @@ describe("înscrieri și limita locurilor", () => {
     expect(await prisma.matchParticipant.count()).toBe(0);
   });
 });
+
+describe("căutare și filtrare meciuri (US-09)", () => {
+  const ids = (response: request.Response) => response.body.matches.map((m: { id: string }) => m.id);
+  /** Al doilea teren, cu alt sector și un nume/adresă cu diacritice; rezervările următoare se fac pe el. */
+  async function useSecondField() {
+    fieldId = (await prisma.teren.create({ data: { adminId: owner.id, nume: "Baza Șincai", adresa: "Str. Ţepeş Vodă 50%", sector: "SECTOR_4", numarJucatori: 12 } })).id;
+    await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }).expect(200);
+  }
+
+  it("combină sectorul, categoria, ziua și căutarea; fără rezultate întoarce o listă goală", async () => {
+    const first = (await create().expect(201)).body.match;
+    const firstDay = date;
+    await useSecondField();
+    const second = (await create({ ageCategory: "U18" }, player, await reserve()).expect(201)).body.match;
+    date = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+    const third = (await create({}, player, await reserve()).expect(201)).body.match;
+
+    expect(ids(await list(player, "?sector=SECTOR_4").expect(200))).toEqual([second.id, third.id]);
+    expect(ids(await list(player, "?sector=SECTOR_4&ageCategory=SENIOR").expect(200))).toEqual([third.id]);
+    expect(ids(await list(player, `?date=${firstDay}`).expect(200))).toEqual([first.id, second.id]);
+    expect(ids(await list(player, `?date=${firstDay}&sector=SECTOR_4&ageCategory=U18`).expect(200))).toEqual([second.id]);
+    expect(ids(await list(player, "?q=sincai").expect(200))).toEqual([second.id, third.id]);
+    expect(ids(await list(player, `?q=${encodeURIComponent("ȚEPEȘ")}`).expect(200))).toEqual([second.id, third.id]);
+    expect(ids(await list(player, `?q=${encodeURIComponent("50%")}`).expect(200))).toEqual([second.id, third.id]);
+    // „%” și „_” se caută literal, nu ca wildcard: „i%5” ar găsi „Șincai … 50” dacă „%” ar fi wildcard.
+    expect(ids(await list(player, `?q=${encodeURIComponent("i%5")}`).expect(200))).toEqual([]);
+    expect(ids(await list(player, "?q=sinc_i").expect(200))).toEqual([]);
+    expect(ids(await list(player, "?q=bucuresti").expect(200))).toEqual([first.id]);
+    expect(ids(await list(player, "?q=%20%20").expect(200))).toEqual([first.id, second.id, third.id]);
+
+    const empty = await list(player, "?sector=SECTOR_4&ageCategory=U12").expect(200);
+    expect(empty.body).toEqual({ matches: [], page: 1, pageSize: 20, hasMore: false });
+    const paged = await list(player, "?sector=SECTOR_4&pageSize=1").expect(200);
+    expect(paged.body).toMatchObject({ hasMore: true });
+    expect(paged.body.matches[0]).toMatchObject({ id: second.id, field: { nume: "Baza Șincai", sector: "SECTOR_4" }, participantCount: 0 });
+  });
+
+  it("filtrează după ocupare: cu locuri libere, aproape pline (1–2 locuri) și aproape goale (1–2 participanți)", async () => {
+    const players = await Promise.all(Array.from({ length: 5 }, () => account()));
+    const withPlayers = async (maxPlayers: number, count: number) => {
+      const match = (await create({ maxPlayers }, player, await reserve()).expect(201)).body.match;
+      for (const user of players.slice(0, count)) await join(match.id, user).expect(201);
+      return match.id as string;
+    };
+    const empty = (await create().expect(201)).body.match.id as string;
+    const twoOfTen = await withPlayers(10, 2);
+    const threeOfTen = await withPlayers(10, 3);
+    const oneOfThree = await withPlayers(3, 1);
+    const fourOfFive = await withPlayers(5, 4);
+    const full = await withPlayers(2, 2);
+
+    expect(ids(await list().expect(200))).toEqual([empty, twoOfTen, threeOfTen, oneOfThree, fourOfFive, full]);
+    expect(ids(await list(player, "?occupancy=FREE").expect(200))).toEqual([empty, twoOfTen, threeOfTen, oneOfThree, fourOfFive]);
+    expect(ids(await list(player, "?occupancy=ALMOST_FULL").expect(200))).toEqual([oneOfThree, fourOfFive]);
+    expect(ids(await list(player, "?occupancy=ALMOST_EMPTY").expect(200))).toEqual([twoOfTen, oneOfThree]);
+    expect(ids(await list(player, "?occupancy=ALMOST_EMPTY&ageCategory=U18").expect(200))).toEqual([]);
+  });
+
+  it("refuză filtrele invalide cu 400", async () => {
+    for (const query of ["?sector=SECTOR_9", "?occupancy=EMPTY", "?date=2027-02-30", `?q=${"x".repeat(101)}`, "?ageCategory=Seniori", "?rank=1000"]) {
+      const response = await list(player, query).expect(400);
+      expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    }
+  });
+});
