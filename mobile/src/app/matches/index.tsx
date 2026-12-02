@@ -12,11 +12,13 @@ import {
   LoadingState,
   ProgressBar,
   Screen,
+  Segmented,
   uiStyles,
 } from "@/components/ui";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
-import { listMatches, type Match, type MatchFilters } from "@/features/matches/api";
+import { listEndedMatches, listMatches, type Match, type MatchFilters } from "@/features/matches/api";
+import { awaitsResult } from "@/features/matches/result";
 import { getProfile } from "@/features/profile/api";
 import { dateParts, dayOf, formatTime, relativeDay } from "@/lib/datetime";
 import {
@@ -36,10 +38,18 @@ import { colors, radius } from "@/theme";
 /** Căutarea pornește după o scurtă pauză de tastare, nu la fiecare literă. */
 const SEARCH_DELAY_MS = 400;
 
+type Tab = "upcoming" | "ended";
+const tabs = [
+  { value: "upcoming", label: "Viitoare" },
+  { value: "ended", label: "Încheiate" },
+] as const;
+
 // US-09: meciurile viitoare, cu căutare și filtre combinabile, aplicate în API.
+// US-14: „Încheiate” arată meciurile terminate, cu rezultatul lor sau ca „așteaptă rezultatul”.
 export default function MatchesScreen() {
   const session = useSession();
   const { requireProfile } = useProfileGate();
+  const [tab, setTab] = useState<Tab>("upcoming");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<MatchAgeCategory | null>(null);
@@ -59,6 +69,13 @@ export default function MatchesScreen() {
   const matches = useResource(
     () => (session ? listMatches(session.token, filters) : Promise.resolve(null)),
     [session?.token, query, sector, day, category, occupancy],
+  );
+
+  // Jucătorul vede meciurile lui încheiate; Administratorul (în perspectiva lui) pe toate, ca să le poată corecta.
+  const endedScope = session?.activeRole === "ADMIN" ? "all" : session?.isPlayer ? "mine" : null;
+  const ended = useResource(
+    () => (session && endedScope && tab === "ended" ? listEndedMatches(session.token, endedScope) : Promise.resolve(null)),
+    [session?.token, endedScope, tab],
   );
 
   // Pentru jucători, filtrul de categorie pornește de la categoria lor din profil.
@@ -91,14 +108,19 @@ export default function MatchesScreen() {
     setOccupancy(null);
   }
 
+  const showEnded = tab === "ended" && endedScope !== null;
+  const active = showEnded ? ended : matches;
+
   async function loadMore() {
-    if (!session || !matches.data || loadingMore) return;
-    const current = matches.data;
+    if (!session || !active.data || loadingMore) return;
+    const current = active.data;
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const next = await listMatches(session.token, filters, current.page + 1);
-      matches.setData({ ...next, matches: [...current.matches, ...next.matches] });
+      const next = showEnded && endedScope
+        ? await listEndedMatches(session.token, endedScope, current.page + 1)
+        : await listMatches(session.token, filters, current.page + 1);
+      active.setData({ ...next, matches: [...current.matches, ...next.matches] });
     } catch (err) {
       setMoreError(errorMessage(err));
     } finally {
@@ -108,7 +130,7 @@ export default function MatchesScreen() {
 
   return (
     <Screen
-      onRefresh={matches.reload}
+      onRefresh={active.reload}
       refreshing={false}
       footer={
         session.isPlayer ? (
@@ -118,71 +140,114 @@ export default function MatchesScreen() {
     >
       <Stack.Screen options={{ title: "Meciuri" }} />
 
-      <View style={styles.searchBox}>
-        <Text style={styles.searchIcon}>🔍</Text>
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Caută după teren sau adresă"
-          placeholderTextColor={colors.disabled}
-          style={styles.searchInput}
-          returnKeyType="search"
-          onSubmitEditing={() => setQuery(search.trim())}
-          autoCorrect={false}
-          maxLength={100}
-          accessibilityLabel="Caută meciuri după teren sau adresă"
-        />
-        {search.length > 0 && (
-          <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel="Șterge căutarea" hitSlop={8}>
-            <Text style={styles.searchClear}>✕</Text>
-          </Pressable>
-        )}
-      </View>
+      {endedScope && (
+        <View style={styles.tabs}>
+          <Segmented
+            options={tabs}
+            selected={tab}
+            onSelect={(value) => {
+              setTab(value);
+              setMoreError(null);
+            }}
+          />
+        </View>
+      )}
 
-      <FilterBar>
-        <FilterDropdown label="Categorie" options={matchCategories} selected={category} onSelect={setCategory} allLabel="Toate categoriile" />
-        <FilterDateDropdown label="Zi" selected={day} onSelect={setDay} allLabel="Oricând" />
-        <FilterDropdown label="Locație" options={sectors} selected={sector} onSelect={setSector} allLabel="Toate sectoarele" />
-        <FilterDropdown label="Locuri" options={matchOccupancies} selected={occupancy} onSelect={setOccupancy} allLabel="Oricâte" />
-      </FilterBar>
-
-      {matches.loading && !matches.data ? (
-        <LoadingState />
-      ) : matches.error ? (
-        <ErrorState message={matches.error} onRetry={matches.reload} />
-      ) : list.length === 0 ? (
-        <EmptyState
-          icon="⚽"
-          title={hasFilters ? "Niciun meci găsit" : "Încă nu sunt meciuri"}
-          message={
-            hasFilters
-              ? "Niciun meci nu corespunde căutării și filtrelor alese. Încearcă să renunți la unele filtre."
-              : "Nu există meciuri viitoare."
-          }
-          action={hasFilters ? <SecondaryButton label="Șterge filtrele" onPress={resetFilters} /> : undefined}
-        />
+      {showEnded ? (
+        ended.loading && !ended.data ? (
+          <LoadingState />
+        ) : ended.error && !ended.data ? (
+          <ErrorState message={ended.error} onRetry={ended.reload} />
+        ) : (ended.data?.matches.length ?? 0) === 0 ? (
+          <EmptyState
+            icon="🏁"
+            title="Niciun meci încheiat"
+            message={
+              endedScope === "all"
+                ? "Încă nu s-a terminat niciun meci."
+                : "Aici apar meciurile terminate pe care le-ai creat sau la care ai jucat."
+            }
+          />
+        ) : (
+          <View style={styles.list}>
+            {ended.data?.matches.map((m) => (
+              <MatchCard key={m.id} match={m} />
+            ))}
+            {moreError && <Text style={styles.moreError}>{moreError}</Text>}
+            {ended.data?.hasMore && (
+              <SecondaryButton label="Încarcă mai multe" onPress={loadMore} loading={loadingMore} />
+            )}
+          </View>
+        )
       ) : (
-        <View style={styles.list}>
-          <View style={uiStyles.row}>
-            <Text style={styles.count}>
-              {matches.data?.hasMore
-                ? `Primele ${list.length} meciuri`
-                : list.length === 1
-                  ? "1 meci"
-                  : `${list.length} meciuri`}
-            </Text>
-            {hasFilters && (
-              <Pressable onPress={resetFilters} accessibilityRole="button" hitSlop={8}>
-                <Text style={styles.reset}>Șterge filtrele</Text>
+        <View>
+          <View style={styles.searchBox}>
+            <Text style={styles.searchIcon}>🔍</Text>
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Caută după teren sau adresă"
+              placeholderTextColor={colors.disabled}
+              style={styles.searchInput}
+              returnKeyType="search"
+              onSubmitEditing={() => setQuery(search.trim())}
+              autoCorrect={false}
+              maxLength={100}
+              accessibilityLabel="Caută meciuri după teren sau adresă"
+            />
+            {search.length > 0 && (
+              <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel="Șterge căutarea" hitSlop={8}>
+                <Text style={styles.searchClear}>✕</Text>
               </Pressable>
             )}
           </View>
-          {list.map((m) => (
-            <MatchCard key={m.id} match={m} />
-          ))}
-          {moreError && <Text style={styles.moreError}>{moreError}</Text>}
-          {matches.data?.hasMore && (
-            <SecondaryButton label="Încarcă mai multe" onPress={loadMore} loading={loadingMore} />
+
+          <FilterBar>
+            <FilterDropdown label="Categorie" options={matchCategories} selected={category} onSelect={setCategory} allLabel="Toate categoriile" />
+            <FilterDateDropdown label="Zi" selected={day} onSelect={setDay} allLabel="Oricând" />
+            <FilterDropdown label="Locație" options={sectors} selected={sector} onSelect={setSector} allLabel="Toate sectoarele" />
+            <FilterDropdown label="Locuri" options={matchOccupancies} selected={occupancy} onSelect={setOccupancy} allLabel="Oricâte" />
+          </FilterBar>
+
+          {matches.loading && !matches.data ? (
+            <LoadingState />
+          ) : matches.error ? (
+            <ErrorState message={matches.error} onRetry={matches.reload} />
+          ) : list.length === 0 ? (
+            <EmptyState
+              icon="⚽"
+              title={hasFilters ? "Niciun meci găsit" : "Încă nu sunt meciuri"}
+              message={
+                hasFilters
+                  ? "Niciun meci nu corespunde căutării și filtrelor alese. Încearcă să renunți la unele filtre."
+                  : "Nu există meciuri viitoare."
+              }
+              action={hasFilters ? <SecondaryButton label="Șterge filtrele" onPress={resetFilters} /> : undefined}
+            />
+          ) : (
+            <View style={styles.list}>
+              <View style={uiStyles.row}>
+                <Text style={styles.count}>
+                  {matches.data?.hasMore
+                    ? `Primele ${list.length} meciuri`
+                    : list.length === 1
+                      ? "1 meci"
+                      : `${list.length} meciuri`}
+                </Text>
+                {hasFilters && (
+                  <Pressable onPress={resetFilters} accessibilityRole="button" hitSlop={8}>
+                    <Text style={styles.reset}>Șterge filtrele</Text>
+                  </Pressable>
+                )}
+              </View>
+              {list.map((m) => (
+                <MatchCard key={m.id} match={m} />
+              ))}
+              {moreError && <Text style={styles.moreError}>{moreError}</Text>}
+              {matches.data?.hasMore && (
+                <SecondaryButton label="Încarcă mai multe" onPress={loadMore} loading={loadingMore} />
+              )}
+            </View>
           )}
         </View>
       )}
@@ -211,14 +276,28 @@ function MatchCard({ match: m }: { match: Match }) {
           </Text>
         </View>
       </View>
-      <View style={styles.places}>
-        <ProgressBar value={m.participantCount} max={m.maxPlayers} tone={m.isFull ? "error" : "success"} />
-        <Text style={[styles.placesText, m.isFull && { color: colors.error }]}>
-          {m.isFull
-            ? "Complet"
-            : `${m.availablePlaces} ${m.availablePlaces === 1 ? "loc liber" : "locuri libere"} · ${m.participantCount}/${m.maxPlayers}`}
-        </Text>
-      </View>
+      {m.result ? (
+        <View style={styles.resultRow}>
+          <Badge label="Finalizat" />
+          <Text style={styles.resultScore}>
+            Echipa A {m.result.scoreA} – {m.result.scoreB} Echipa B
+          </Text>
+        </View>
+      ) : awaitsResult(m) ? (
+        <View style={styles.resultRow}>
+          <Badge label="Așteaptă rezultatul" tone="warning" />
+          <Text style={styles.cardMuted}>{m.participantCount === 1 ? "1 participant" : `${m.participantCount} participanți`}</Text>
+        </View>
+      ) : (
+        <View style={styles.places}>
+          <ProgressBar value={m.participantCount} max={m.maxPlayers} tone={m.isFull ? "error" : "success"} />
+          <Text style={[styles.placesText, m.isFull && { color: colors.error }]}>
+            {m.isFull
+              ? "Complet"
+              : `${m.availablePlaces} ${m.availablePlaces === 1 ? "loc liber" : "locuri libere"} · ${m.participantCount}/${m.maxPlayers}`}
+          </Text>
+        </View>
+      )}
     </Card>
   );
 }
@@ -250,4 +329,7 @@ const styles = StyleSheet.create({
   places: { marginTop: 12, gap: 6 },
   placesText: { fontSize: 13, fontWeight: "700", color: colors.primaryPressed },
   footerButton: { marginTop: 8 },
+  tabs: { marginBottom: 12 },
+  resultRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 },
+  resultScore: { flex: 1, fontSize: 15, fontWeight: "800", color: colors.text },
 });

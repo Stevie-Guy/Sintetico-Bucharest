@@ -112,8 +112,8 @@ Ca **jucător**, vreau să-mi anulez înscrierea, ca să nu blochez un loc dacă
 
 **US-14: Introducere rezultat meci**
 Ca **jucător (participant)**, vreau să introduc rezultatul unui meci terminat, ca să se actualizeze rank-urile.
-- Rezultatul se poate introduce doar după ora de încheiere și doar de un participant.
-- Rezultatul introdus o dată nu mai poate fi schimbat.
+- Rezultatul se poate introduce doar după ora de încheiere, de jucătorul care a creat meciul. Dacă acesta nu îl introduce în 2 ore de la final, îl poate introduce oricare dintre participanți.
+- Rezultatul introdus o dată nu mai poate fi schimbat decât de Administrator, care poate corecta scorul și componența echipelor. După corectare, rank-urile se actualizează corespunzător.
 - Meciul trece în starea „finalizat".
 
 ### Epic: Rank
@@ -176,10 +176,9 @@ Ca **jucător**, vreau să mă înscriu la un campionat, ca să particip la comp
 - **Should (US-17 – US-20)**: leaderboard, mesaje și începutul zonei de campionate. Aduc valoare, dar produsul funcționează fără ele.
 
 ## Scoase temporar din backlog (de reintrodus mai târziu)
-Istoric modificări rank, notificări, mesaje private, programare meciuri campionat, rezultate și clasament campionat, calendar rezervări pentru administratorul de teren, anulare rezervare de către administratorul de teren, confirmare participare, retragere târzie / sistem de onoare, contestare rezultat, corectare rezultat de către administrator, suspendare cont, punctaj de profil, validare dublă a rezultatului de către căpitani.
+Istoric modificări rank, notificări, mesaje private, programare meciuri campionat, rezultate și clasament campionat, calendar rezervări pentru administratorul de teren, anulare rezervare de către administratorul de teren, confirmare participare, retragere târzie / sistem de onoare, contestare rezultat, suspendare cont, punctaj de profil, validare dublă a rezultatului de către căpitani.
 
 ## Decizii de confirmat în echipă
 - Rezervarea unui teren se confirmă automat dacă intervalul e liber, sau cere aprobarea administratorului de teren?
-- Cine introduce rezultatul (US-14)?
 - Valoarea rank-ului inițial, K și limitele variației (US-15).
 - Leaderboard-ul filtrează pe sector (US-17), dar profilul jucătorului nu are un sector. De unde se ia?

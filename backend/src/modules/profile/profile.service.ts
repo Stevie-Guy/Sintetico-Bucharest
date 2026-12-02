@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../lib/prisma";
+import { getRankStanding } from "../rank/rank.service";
 import { calculateAgeCategory, type AgeCategory } from "./age-category";
 import type { UpdateProfileInput } from "./profile.schemas";
 
@@ -12,18 +13,24 @@ export const playerProfileFields = {
   preferredPosition: true,
   dominantFoot: true,
   phoneNumber: true,
+  rankPoints: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
 
 type PlayerProfileRecord = Prisma.UserGetPayload<{ select: typeof playerProfileFields }>;
 
-export type PlayerProfile = PlayerProfileRecord & { ageCategory: AgeCategory | null };
+export type PlayerProfile = Omit<PlayerProfileRecord, "rankPoints"> & {
+  ageCategory: AgeCategory | null;
+  // US-12: punctele și locul printre toți jucătorii platformei.
+  rank: Awaited<ReturnType<typeof getRankStanding>>;
+};
 
-function withAgeCategory(profile: PlayerProfileRecord): PlayerProfile {
+async function presentProfile({ rankPoints, ...profile }: PlayerProfileRecord): Promise<PlayerProfile> {
   return {
     ...profile,
     ageCategory: profile.dateOfBirth ? calculateAgeCategory(profile.dateOfBirth) : null,
+    rank: await getRankStanding({ role: profile.role, rankPoints }),
   };
 }
 
@@ -32,7 +39,7 @@ export async function getPlayerProfile(userId: string): Promise<PlayerProfile | 
     where: { id: userId },
     select: playerProfileFields,
   });
-  return profile ? withAgeCategory(profile) : null;
+  return profile ? presentProfile(profile) : null;
 }
 
 export async function updatePlayerProfile(userId: string, input: UpdateProfileInput): Promise<PlayerProfile> {
@@ -52,5 +59,5 @@ export async function updatePlayerProfile(userId: string, input: UpdateProfileIn
     },
     select: playerProfileFields,
   });
-  return withAgeCategory(profile);
+  return presentProfile(profile);
 }

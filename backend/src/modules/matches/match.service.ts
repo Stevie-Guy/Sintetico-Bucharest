@@ -3,11 +3,14 @@ import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
 import { lockField } from "../teren/field-lock";
 import { FIELD_TIME_ZONE } from "../teren/slot-time";
+import type { UserRole } from "../../generated/prisma/enums";
+import { applyMatchRanks, getRankStanding, matchAverageRanks, participantRankGap } from "../rank/rank.service";
 import {
   ALMOST_EMPTY_MAX_PARTICIPANTS, ALMOST_FULL_MAX_FREE_PLACES, DIACRITICS_FROM, DIACRITICS_TO,
-  requireMatchingAge, searchPattern, validateMatchTime, type MatchOccupancy,
+  participantsCanSubmitFrom, requireCanSubmitResult, requireMatchingAge, searchPattern, validateMatchTime,
+  validateTeams, type MatchOccupancy,
 } from "./match.rules";
-import type { CreateMatchInput, MatchListQuery, MatchPagination } from "./match.schemas";
+import type { CreateMatchInput, EndedMatchesQuery, MatchListQuery, MatchPagination, MatchResultInput } from "./match.schemas";
 
 const fieldFields = { id: true, nume: true, adresa: true, sector: true, numarJucatori: true } satisfies Prisma.TerenSelect;
 const matchFields = {
@@ -15,13 +18,35 @@ const matchFields = {
   creator: { select: { id: true, name: true } },
   reservation: { select: { field: { select: fieldFields } } },
   _count: { select: { participants: true } },
+  status: true, scoreA: true, scoreB: true, resultSubmittedAt: true, resultCorrectedAt: true,
+  resultSubmittedBy: { select: { id: true, name: true } },
 } satisfies Prisma.MatchSelect;
 type MatchRecord = Prisma.MatchGetPayload<{ select: typeof matchFields }>;
 
-function presentMatch({ reservation, _count, ...match }: MatchRecord) {
+type Db = Prisma.TransactionClient | typeof prisma;
+
+function presentMatch(record: MatchRecord, averageRank: number | null) {
+  const { reservation, _count, scoreA, scoreB, resultSubmittedAt, resultCorrectedAt, resultSubmittedBy, ...match } = record;
+  // US-14: rezultatul există doar pentru un meci FINISHED (constrângere în baza de date).
+  const result = match.status === "FINISHED" && scoreA !== null && scoreB !== null && resultSubmittedAt
+    ? { scoreA, scoreB, submittedBy: resultSubmittedBy, submittedAt: resultSubmittedAt, correctedAt: resultCorrectedAt }
+    : null;
   return { ...match, field: reservation.field, timeZone: FIELD_TIME_ZONE,
     participantCount: _count.participants, availablePlaces: match.maxPlayers - _count.participants,
-    isFull: _count.participants >= match.maxPlayers };
+    isFull: _count.participants >= match.maxPlayers,
+    // US-13: rank-ul mediu al participanților; null („indisponibil”) fără participanți.
+    averageRank: averageRank === null ? null : Math.round(averageRank),
+    result, participantsCanSubmitResultFrom: participantsCanSubmitFrom(match.endsAt) };
+}
+
+/** Meciurile pentru răspuns, cu rank-ul mediu citit într-o singură interogare pentru toate. */
+async function presentMatches(records: MatchRecord[], db: Db = prisma) {
+  const averages = await matchAverageRanks(records.map((record) => record.id), db);
+  return records.map((record) => presentMatch(record, averages.get(record.id) ?? null));
+}
+
+async function presentOne(record: MatchRecord, db: Db = prisma) {
+  return (await presentMatches([record], db))[0];
 }
 
 /** Selectorul pentru creare: doar rezervările proprii, aprobate, nefolosite și încă valabile. */
@@ -54,7 +79,7 @@ export async function createMatch(playerId: string, input: CreateMatchInput) {
         code: "RECOMMENDED_PLAYERS_DIFFERENT",
         message: `Terenul recomandă ${reservation.field.numarJucatori} jucători; limita aleasă este ${input.maxPlayers}.`,
       }];
-      return { match: presentMatch(match), warnings };
+      return { match: await presentOne(match, tx), warnings };
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -103,25 +128,59 @@ export async function listMatches({ page, pageSize, q, sector, date, ageCategory
   const records = await prisma.match.findMany({ where: { id: { in: ids } }, select: matchFields });
   const byId = new Map(records.map((record) => [record.id, record]));
   // Un meci șters între cele două citiri lipsește din pagină, fără eroare.
-  const matches = ids.flatMap((id) => { const record = byId.get(id); return record ? [presentMatch(record)] : []; });
+  const matches = await presentMatches(ids.flatMap((id) => { const record = byId.get(id); return record ? [record] : []; }));
   return { matches, page, pageSize, hasMore: rows.length > pageSize };
 }
 
 export async function getMatch(id: string) {
   const match = await prisma.match.findUnique({ where: { id }, select: matchFields });
   if (!match) throw new AppError(404, "MATCH_NOT_FOUND", "Meciul nu există.");
-  return presentMatch(match);
+  return presentOne(match);
 }
 
+/**
+ * Participanții unui meci. US-13: `rankGap` semnalează jucătorii mult peste („ABOVE”, „FAR_ABOVE”) sau sub
+ * („BELOW”, „FAR_BELOW”) media meciului; punctele lor nu se trimit, pentru că rank-ul se vede doar în profil.
+ */
 export async function listParticipants(matchId: string, { page, pageSize }: MatchPagination) {
   if (!await prisma.match.findUnique({ where: { id: matchId }, select: { id: true } })) {
     throw new AppError(404, "MATCH_NOT_FOUND", "Meciul nu există.");
   }
-  const participants = await prisma.matchParticipant.findMany({
-    where: { matchId }, select: { joinedAt: true, user: { select: { id: true, name: true } } },
-    orderBy: [{ joinedAt: "asc" }, { userId: "asc" }], skip: (page - 1) * pageSize, take: pageSize + 1,
+  const [records, averages] = await Promise.all([
+    prisma.matchParticipant.findMany({
+      where: { matchId },
+      select: { joinedAt: true, team: true, rankBefore: true, user: { select: { id: true, name: true, rankPoints: true } } },
+      orderBy: [{ joinedAt: "asc" }, { userId: "asc" }], skip: (page - 1) * pageSize, take: pageSize + 1,
+    }),
+    matchAverageRanks([matchId]),
+  ]);
+  const average = averages.get(matchId) ?? null;
+  const participants = records.slice(0, pageSize).map(({ rankBefore, user: { rankPoints, ...user }, ...participant }) => ({
+    ...participant, user, rankGap: participantRankGap({ rankBefore, user: { rankPoints } }, average),
+  }));
+  return { participants, page, pageSize, hasMore: records.length > pageSize };
+}
+
+/**
+ * Detaliile unui participant, văzute de oricine din pagina meciului: numele, poziția preferată, piciorul
+ * dominant și rank-ul (poziția și punctele). Numărul de telefon se trimite doar creatorului meciului și
+ * Administratorului; pentru ceilalți câmpul lipsește din răspuns. Serverul nu știe perspectiva, așa că
+ * Administratorul îl primește mereu, iar aplicația îl arată doar în perspectiva lui (sau creatorului).
+ * Doar participanții meciului se pot vedea aici, nu orice cont.
+ */
+export async function getParticipantDetails(matchId: string, userId: string, viewer: { id: string; role: UserRole }) {
+  const match = await prisma.match.findUnique({ where: { id: matchId }, select: { creatorId: true } });
+  if (!match) throw new AppError(404, "MATCH_NOT_FOUND", "Meciul nu există.");
+  const participant = await prisma.matchParticipant.findUnique({
+    where: { matchId_userId: { matchId, userId } },
+    select: {
+      user: { select: { id: true, name: true, role: true, preferredPosition: true, dominantFoot: true, rankPoints: true, phoneNumber: true } },
+    },
   });
-  return { participants: participants.slice(0, pageSize), page, pageSize, hasMore: participants.length > pageSize };
+  if (!participant) throw new AppError(404, "PARTICIPANT_NOT_FOUND", "Jucătorul nu este înscris la acest meci.");
+  const { role, rankPoints, phoneNumber, ...user } = participant.user;
+  const canSeePhone = viewer.id === match.creatorId || viewer.role === "ADMIN";
+  return { ...user, rank: await getRankStanding({ role, rankPoints }), ...(canSeePhone ? { phoneNumber } : {}) };
 }
 
 export async function joinMatch(userId: string, matchId: string) {
@@ -138,6 +197,80 @@ export async function joinMatch(userId: string, matchId: string) {
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { dateOfBirth: true } });
     requireMatchingAge(user.dateOfBirth, match.ageCategory);
     await tx.matchParticipant.create({ data: { matchId, userId } });
-    return presentMatch(await tx.match.findUniqueOrThrow({ where: { id: matchId }, select: matchFields }));
+    return presentOne(await tx.match.findUniqueOrThrow({ where: { id: matchId }, select: matchFields }), tx);
+  });
+}
+
+/**
+ * US-14: meciurile încheiate (ora de final a trecut), cele mai recente primele. `mine` = meciurile create
+ * de utilizator sau la care e înscris; `all` = toate, pentru corectările Administratorului (ruta verifică rolul).
+ */
+export async function listEndedMatches(userId: string, { page, pageSize, scope }: EndedMatchesQuery) {
+  const where: Prisma.MatchWhereInput = { endsAt: { lte: new Date() } };
+  if (scope === "mine") where.OR = [{ creatorId: userId }, { participants: { some: { userId } } }];
+  const records = await prisma.match.findMany({
+    where, select: matchFields, orderBy: [{ endsAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * pageSize, take: pageSize + 1,
+  });
+  return { matches: await presentMatches(records.slice(0, pageSize)), page, pageSize, hasMore: records.length > pageSize };
+}
+
+/** Blochează meciul și citește ce trebuie pentru rezultat; restul tranzacției vede aceeași stare. */
+async function lockMatchForResult(tx: Prisma.TransactionClient, matchId: string) {
+  await tx.$queryRaw`SELECT id FROM matches WHERE id = ${matchId}::uuid FOR UPDATE`;
+  const match = await tx.match.findUnique({
+    where: { id: matchId },
+    select: { creatorId: true, endsAt: true, status: true, participants: { select: { userId: true } } },
+  });
+  if (!match) throw new AppError(404, "MATCH_NOT_FOUND", "Meciul nu există.");
+  return { ...match, participantIds: match.participants.map((p) => p.userId) };
+}
+
+/** Scrie echipa fiecărui participant; `validateTeams` garantează înainte că toți sunt acoperiți. */
+async function saveTeams(tx: Prisma.TransactionClient, matchId: string, { teamA, teamB }: MatchResultInput) {
+  await tx.matchParticipant.updateMany({ where: { matchId, userId: { in: teamA } }, data: { team: "A" } });
+  await tx.matchParticipant.updateMany({ where: { matchId, userId: { in: teamB } }, data: { team: "B" } });
+}
+
+/**
+ * US-14: introducerea rezultatului de către creator sau un participant (vezi `requireCanSubmitResult`).
+ * Scorul, echipele și trecerea în FINISHED se salvează atomic, sub blocarea meciului: două cereri
+ * simultane nu pot introduce două rezultate.
+ */
+export async function submitResult(userId: string, matchId: string, input: MatchResultInput) {
+  return prisma.$transaction(async (tx) => {
+    const match = await lockMatchForResult(tx, matchId);
+    requireCanSubmitResult(match, { isCreator: match.creatorId === userId, isParticipant: match.participantIds.includes(userId) });
+    validateTeams(match.participantIds, input.teamA, input.teamB);
+    await saveTeams(tx, matchId, input);
+    // US-16: rank-urile participanților se actualizează în aceeași tranzacție cu rezultatul.
+    await applyMatchRanks(tx, matchId, input);
+    const updated = await tx.match.update({
+      where: { id: matchId }, select: matchFields,
+      data: { status: "FINISHED", scoreA: input.scoreA, scoreB: input.scoreB, resultSubmittedById: userId, resultSubmittedAt: new Date() },
+    });
+    return presentOne(updated, tx);
+  });
+}
+
+/**
+ * US-14: corectarea făcută de Administrator. Poate schimba scorul și componența echipelor unui meci
+ * FINISHED; rezultatul nou îl înlocuiește atomic pe cel vechi.
+ */
+export async function correctResult(adminId: string, matchId: string, input: MatchResultInput) {
+  return prisma.$transaction(async (tx) => {
+    const match = await lockMatchForResult(tx, matchId);
+    if (match.status !== "FINISHED") {
+      throw new AppError(409, "RESULT_NOT_SUBMITTED", "Meciul nu are încă un rezultat de corectat.");
+    }
+    validateTeams(match.participantIds, input.teamA, input.teamB);
+    await saveTeams(tx, matchId, input);
+    // US-16: în aceeași tranzacție, variațiile din rezultatul vechi se anulează și se aplică cele din rezultatul corectat.
+    await applyMatchRanks(tx, matchId, input);
+    const updated = await tx.match.update({
+      where: { id: matchId }, select: matchFields,
+      data: { scoreA: input.scoreA, scoreB: input.scoreB, resultCorrectedById: adminId, resultCorrectedAt: new Date() },
+    });
+    return presentOne(updated, tx);
   });
 }

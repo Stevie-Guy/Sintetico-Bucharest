@@ -32,7 +32,7 @@ const fieldAdminMenu: MenuItem[] = [
 
 const adminMenu: MenuItem[] = [
   { icon: "🏟️", title: "Terenuri", description: "Toate terenurile", href: "/fields" },
-  { icon: "⚽", title: "Meciuri", description: "Meciurile viitoare", href: "/matches" },
+  { icon: "⚽", title: "Meciuri", description: "Viitoare și încheiate", href: "/matches" },
 ];
 
 // Ecranul principal după autentificare. Meniul depinde de perspectiva activă (`activeRole`).

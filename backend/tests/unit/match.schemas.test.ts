@@ -1,4 +1,6 @@
-import { createMatchSchema, joinMatchSchema, matchListQuerySchema, matchPaginationSchema } from "../../src/modules/matches/match.schemas";
+import {
+  createMatchSchema, endedMatchesQuerySchema, joinMatchSchema, matchListQuerySchema, matchPaginationSchema, matchResultSchema,
+} from "../../src/modules/matches/match.schemas";
 
 const valid = {
   reservationId: "5977cf9a-1c01-47d3-95e3-f8f72d5ec077", startsAt: "2027-06-05T12:00:00+03:00",
@@ -54,5 +56,25 @@ describe("filtrele listei de meciuri (US-09)", () => {
     { ageCategory: "Seniori" }, { occupancy: "EMPTY" }, { rank: "1000" }, { pageSize: "101" },
   ])("refuză filtrele invalide sau necunoscute %o", (input) => {
     expect(matchListQuerySchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe("rezultatul meciului (US-14)", () => {
+  const id = "5977cf9a-1c01-47d3-95e3-f8f72d5ec077";
+  const result = { scoreA: 3, scoreB: 0, teamA: [id], teamB: ["6a1b6d39-1b3c-4ad2-9d84-3ef1c3e0c4a1"] };
+  it("acceptă scoruri întregi între 0 și 99, inclusiv egal", () => {
+    expect(matchResultSchema.parse(result)).toEqual(result);
+    expect(matchResultSchema.parse({ ...result, scoreA: 99, scoreB: 99 }).scoreA).toBe(99);
+  });
+  it.each([
+    { scoreA: -1 }, { scoreB: 100 }, { scoreA: 1.5 }, { scoreA: "3" }, { teamA: ["bad"] }, { teamB: "x" },
+    { status: "FINISHED" }, { submittedById: id },
+  ])("respinge %o", (changes) => {
+    expect(matchResultSchema.safeParse({ ...result, ...changes }).success).toBe(false);
+  });
+  it("lista meciurilor încheiate are implicit scope=mine și refuză alte valori", () => {
+    expect(endedMatchesQuerySchema.parse({})).toEqual({ page: 1, pageSize: 20, scope: "mine" });
+    expect(endedMatchesQuerySchema.parse({ scope: "all" }).scope).toBe("all");
+    expect(endedMatchesQuerySchema.safeParse({ scope: "others" }).success).toBe(false);
   });
 });

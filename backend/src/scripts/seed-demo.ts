@@ -14,6 +14,7 @@
 import type { MatchAgeCategory, ReservationStatus, Sector, UserRole } from "../generated/prisma/enums";
 import { prisma } from "../lib/prisma";
 import { hashPassword } from "../modules/auth/password-hasher";
+import { INITIAL_RANK, matchRankChanges } from "../modules/rank/rank-formula";
 import { formatTime } from "../modules/teren/schedule.schemas";
 import { FIELD_TIME_ZONE, resolveSlotTimes } from "../modules/teren/slot-time";
 
@@ -26,6 +27,10 @@ type DemoUser = {
   position?: "PORTAR" | "FUNDAS" | "MIJLOCAS" | "ATACANT"; foot?: "STANGA" | "DREAPTA" | "AMBIDEXTRU";
   // Obligatoriu: fără nume și telefon contul nu poate face nicio acțiune în aplicație.
   phone: string;
+  // US-12: punctele de rank înaintea meciurilor demo (implicit INITIAL_RANK, adică 0). Diferențele mari față de
+  // media unui meci apar în lobby ca săgeți: la meciul de mâine de la Floreasca, Alexandru ⬆️⬆️ și Ștefan ⬇️;
+  // la meciul U18, Luca ⬆️ și David ⬇️⬇️.
+  rank?: number;
 };
 
 const users: DemoUser[] = [
@@ -33,26 +38,26 @@ const users: DemoUser[] = [
   { key: "ion.ionescu", name: "Ion Ionescu", role: "FIELD_ADMIN", birth: "1980-03-12", phone: "+40722100200" },
   { key: "maria.dobre", name: "Maria Dobre", role: "FIELD_ADMIN", birth: "1987-09-04", phone: "+40733200300" },
   // Organizator de campionat (are și drepturile unui jucător)
-  { key: "radu.marin", name: "Radu Marin", role: "CHAMPIONSHIP_ORGANIZER", birth: "1990-06-21", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40744300400" },
+  { key: "radu.marin", name: "Radu Marin", role: "CHAMPIONSHIP_ORGANIZER", birth: "1990-06-21", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40744300400", rank: 450 },
   // Jucători seniori
-  { key: "andrei.popescu", name: "Andrei Popescu", role: "PLAYER", birth: "1998-05-14", position: "ATACANT", foot: "DREAPTA", phone: "+40755400500" },
-  { key: "mihai.stan", name: "Mihai Stan", role: "PLAYER", birth: "2000-11-02", position: "MIJLOCAS", foot: "STANGA", phone: "+40766500600" },
-  { key: "alex.georgescu", name: "Alexandru Georgescu", role: "PLAYER", birth: "1996-01-30", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000101" },
-  { key: "vlad.constantin", name: "Vlad Constantin", role: "PLAYER", birth: "2001-07-19", position: "PORTAR", foot: "DREAPTA", phone: "+40777000102" },
-  { key: "cristi.dumitru", name: "Cristian Dumitru", role: "PLAYER", birth: "1999-04-08", position: "ATACANT", foot: "STANGA", phone: "+40777000103" },
-  { key: "bogdan.ene", name: "Bogdan Ene", role: "PLAYER", birth: "1995-12-25", position: "MIJLOCAS", foot: "AMBIDEXTRU", phone: "+40777000104" },
-  { key: "stefan.tudor", name: "Ștefan Tudor", role: "PLAYER", birth: "2003-02-11", position: "FUNDAS", foot: "STANGA", phone: "+40777000105" },
-  { key: "george.nistor", name: "George Nistor", role: "PLAYER", birth: "1997-08-03", position: "ATACANT", foot: "DREAPTA", phone: "+40777000106" },
-  { key: "darius.lazar", name: "Darius Lazăr", role: "PLAYER", birth: "2002-10-27", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40777000107" },
+  { key: "andrei.popescu", name: "Andrei Popescu", role: "PLAYER", birth: "1998-05-14", position: "ATACANT", foot: "DREAPTA", phone: "+40755400500", rank: 320 },
+  { key: "mihai.stan", name: "Mihai Stan", role: "PLAYER", birth: "2000-11-02", position: "MIJLOCAS", foot: "STANGA", phone: "+40766500600", rank: 240 },
+  { key: "alex.georgescu", name: "Alexandru Georgescu", role: "PLAYER", birth: "1996-01-30", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000101", rank: 900 },
+  { key: "vlad.constantin", name: "Vlad Constantin", role: "PLAYER", birth: "2001-07-19", position: "PORTAR", foot: "DREAPTA", phone: "+40777000102", rank: 150 },
+  { key: "cristi.dumitru", name: "Cristian Dumitru", role: "PLAYER", birth: "1999-04-08", position: "ATACANT", foot: "STANGA", phone: "+40777000103", rank: 210 },
+  { key: "bogdan.ene", name: "Bogdan Ene", role: "PLAYER", birth: "1995-12-25", position: "MIJLOCAS", foot: "AMBIDEXTRU", phone: "+40777000104", rank: 190 },
+  { key: "stefan.tudor", name: "Ștefan Tudor", role: "PLAYER", birth: "2003-02-11", position: "FUNDAS", foot: "STANGA", phone: "+40777000105", rank: 0 },
+  { key: "george.nistor", name: "George Nistor", role: "PLAYER", birth: "1997-08-03", position: "ATACANT", foot: "DREAPTA", phone: "+40777000106", rank: 400 },
+  { key: "darius.lazar", name: "Darius Lazăr", role: "PLAYER", birth: "2002-10-27", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40777000107", rank: 100 },
   // Veterani 35+
-  { key: "dan.voicu", name: "Dan Voicu", role: "PLAYER", birth: "1982-05-05", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000108" },
-  { key: "florin.matei", name: "Florin Matei", role: "PLAYER", birth: "1979-09-16", position: "PORTAR", foot: "STANGA", phone: "+40777000109" },
-  { key: "catalin.ilie", name: "Cătălin Ilie", role: "PLAYER", birth: "1985-01-22", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40777000110" },
-  { key: "sorin.badea", name: "Sorin Badea", role: "PLAYER", birth: "1977-03-09", position: "ATACANT", foot: "DREAPTA", phone: "+40777000111" },
+  { key: "dan.voicu", name: "Dan Voicu", role: "PLAYER", birth: "1982-05-05", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000108", rank: 300 },
+  { key: "florin.matei", name: "Florin Matei", role: "PLAYER", birth: "1979-09-16", position: "PORTAR", foot: "STANGA", phone: "+40777000109", rank: 150 },
+  { key: "catalin.ilie", name: "Cătălin Ilie", role: "PLAYER", birth: "1985-01-22", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40777000110", rank: 100 },
+  { key: "sorin.badea", name: "Sorin Badea", role: "PLAYER", birth: "1977-03-09", position: "ATACANT", foot: "DREAPTA", phone: "+40777000111", rank: 1200 },
   // U18
-  { key: "luca.preda", name: "Luca Preda", role: "PLAYER", birth: "2010-04-17", position: "ATACANT", foot: "DREAPTA", phone: "+40777000112" },
-  { key: "matei.rusu", name: "Matei Rusu", role: "PLAYER", birth: "2009-08-29", position: "MIJLOCAS", foot: "STANGA", phone: "+40777000113" },
-  { key: "david.oprea", name: "David Oprea", role: "PLAYER", birth: "2010-12-01", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000114" },
+  { key: "luca.preda", name: "Luca Preda", role: "PLAYER", birth: "2010-04-17", position: "ATACANT", foot: "DREAPTA", phone: "+40777000112", rank: 1100 },
+  { key: "matei.rusu", name: "Matei Rusu", role: "PLAYER", birth: "2009-08-29", position: "MIJLOCAS", foot: "STANGA", phone: "+40777000113", rank: 900 },
+  { key: "david.oprea", name: "David Oprea", role: "PLAYER", birth: "2010-12-01", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000114", rank: 0 },
 ];
 
 type DemoField = { key: string; admin: string; name: string; address: string; sector: Sector; players: number; opens: number; closes: number };
@@ -103,10 +108,17 @@ const reservations: DemoReservation[] = [
   { field: "rahova", player: "stefan.tudor", day: 1, slot: 2, status: "REJECTED" },
 ];
 
-type DemoMatch = { reservation: number; category: MatchAgeCategory; maxPlayers?: number; participants: string[] };
+/** US-14: rezultatul unui meci încheiat; participanții care nu sunt în `teamA` formează echipa B. */
+type DemoResult = { scoreA: number; scoreB: number; teamA: string[] };
+type DemoMatch = { reservation: number; category: MatchAgeCategory; maxPlayers?: number; participants: string[]; result?: DemoResult };
 
 // `reservation` e indexul din lista de mai sus.
 const matches: DemoMatch[] = [
+  // Încheiate: primul așteaptă rezultatul (Andrei e creatorul), al doilea e finalizat.
+  { reservation: 0, category: "SENIOR", participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "bogdan.ene", "stefan.tudor"] },
+  { reservation: 1, category: "VETERANS_35_PLUS", participants: ["dan.voicu", "florin.matei", "catalin.ilie", "sorin.badea"],
+    result: { scoreA: 5, scoreB: 3, teamA: ["dan.voicu", "florin.matei"] } },
+  // Viitoare
   { reservation: 2, category: "SENIOR", participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor"] },
   { reservation: 3, category: "SENIOR", participants: ["radu.marin", "george.nistor", "darius.lazar", "alex.georgescu"] },
   // Plin: 10 din 10
@@ -143,6 +155,7 @@ async function main() {
       email: email(user.key), passwordHash, role: user.role, name: user.name,
       dateOfBirth: new Date(`${user.birth}T00:00:00.000Z`),
       preferredPosition: user.position, dominantFoot: user.foot, phoneNumber: user.phone,
+      rankPoints: user.rank ?? INITIAL_RANK,
     } });
     userIds.set(user.key, created.id);
   }
@@ -207,11 +220,36 @@ async function main() {
     const reservation = reservations[item.reservation];
     const field = fields.find((candidate) => candidate.key === reservation.field)!;
     const record = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationIds[item.reservation] } });
-    await prisma.match.create({ data: {
+    const { result } = item;
+    // Înscrierile sunt în trecut și înainte de începutul meciului (contează la meciurile încheiate).
+    const joinedBase = Math.min(Date.now(), record.startsAtUtc.getTime());
+    const created = await prisma.match.create({ data: {
       reservationId: record.id, creatorId: record.playerId, startsAt: record.startsAtUtc, endsAt: record.endsAtUtc,
       maxPlayers: item.maxPlayers ?? field.players, ageCategory: item.category,
-      participants: { create: item.participants.map((key, order) => ({ userId: userIds.get(key)!, joinedAt: minutesAgo(600 - order * 30) })) },
+      ...(result && {
+        status: "FINISHED", scoreA: result.scoreA, scoreB: result.scoreB,
+        resultSubmittedById: record.playerId, resultSubmittedAt: new Date(record.endsAtUtc.getTime() + 30 * 60_000),
+      }),
+      participants: { create: item.participants.map((key, order) => ({
+        userId: userIds.get(key)!, joinedAt: new Date(joinedBase - (600 - order * 30) * 60_000),
+        team: result ? (result.teamA.includes(key) ? "A" : "B") : null,
+      })) },
     } });
+    // US-16: la meciul finalizat se aplică variațiile de rank, cu aceeași formulă ca în aplicație.
+    if (result) {
+      const snapshot = item.participants.map((key) => ({
+        userId: userIds.get(key)!, team: result.teamA.includes(key) ? "A" as const : "B" as const,
+        rank: users.find((user) => user.key === key)!.rank ?? INITIAL_RANK,
+      }));
+      const changes = matchRankChanges(snapshot, result.scoreA, result.scoreB);
+      for (const p of snapshot) {
+        const change = changes.get(p.userId) ?? 0;
+        await prisma.user.update({ where: { id: p.userId }, data: { rankPoints: p.rank + change } });
+        await prisma.matchParticipant.update({
+          where: { matchId_userId: { matchId: created.id, userId: p.userId } }, data: { rankBefore: p.rank, rankChange: change },
+        });
+      }
+    }
   }
 
   console.log(`Date demo create: ${users.length} conturi, ${fields.length} terenuri, ${slotIds.size} intervale, ` +

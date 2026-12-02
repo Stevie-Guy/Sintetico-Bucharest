@@ -2,6 +2,14 @@ import { apiRequest } from "@/api/client";
 import type { DominantFoot, PlayerPosition } from "@/lib/labels";
 
 // US-03, US-04: profilul jucătorului. Categoria de vârstă o calculează serverul din data nașterii.
+// US-12: rank-ul (poziția după puncte printre toți jucătorii platformei) și punctele din spatele lui.
+
+export interface RankStanding {
+  /** Punctele, câștigate sau pierdute după fiecare meci; contul nou pornește de la 0. */
+  points: number;
+  /** Rank-ul: 1 = cele mai multe puncte; aceleași puncte, același rank. null pentru Administratorul de teren. */
+  position: number | null;
+}
 
 export interface PlayerProfile {
   id: string;
@@ -14,6 +22,7 @@ export interface PlayerProfile {
   phoneNumber: string | null;
   /** „U12”, „U15”, „U18”, „Seniori”, „Veterani 35+” sau null fără dată de naștere. */
   ageCategory: string | null;
+  rank: RankStanding;
 }
 
 export interface ProfileUpdate {

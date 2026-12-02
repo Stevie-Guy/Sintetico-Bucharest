@@ -3,16 +3,19 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ApiError } from "@/api/client";
 import { FormError, formStyles, PrimaryButton } from "@/components/form";
-import { Avatar, Badge, Card, ChipRow, ErrorState, Hint, LoadingState, Notice, Screen, SectionTitle, TextField } from "@/components/ui";
+import {
+  Avatar, Badge, Card, ChipRow, ErrorState, Hint, IconBubble, LoadingState, Notice, Screen, SectionTitle, TextField,
+} from "@/components/ui";
 import { useAuth } from "@/features/auth/auth-context";
 import { useSession } from "@/features/auth/use-session";
-import { getProfile, updateProfile, type PlayerProfile } from "@/features/profile/api";
+import { getProfile, updateProfile, type PlayerProfile, type RankStanding } from "@/features/profile/api";
 import { isValidDate, todayIso } from "@/lib/datetime";
-import { feet, positions, type DominantFoot, type PlayerPosition } from "@/lib/labels";
+import { countLabel, feet, positions, type DominantFoot, type PlayerPosition } from "@/lib/labels";
 import { errorMessage, useResource } from "@/lib/use-resource";
 import { colors } from "@/theme";
 
 // US-03: editare profil. US-04: categoria de vârstă, calculată de server din data nașterii (doar afișată).
+// US-12: rank-ul (poziția după puncte printre toți jucătorii) și punctele, doar în perspectiva de jucător.
 // Numele și telefonul sunt obligatorii pentru orice acțiune, la toate rolurile; Administratorul e scutit doar în perspectiva lui.
 // Datele de jucător (naștere, poziție, picior, categorie) apar doar din perspectiva de jucător.
 export default function ProfileScreen() {
@@ -121,6 +124,7 @@ export default function ProfileScreen() {
               </View>
             </View>
           </Card>
+          {session.isPlayer && <RankCard rank={profile.data.rank} />}
           <Notice
             message={
               !session.mustCompleteProfile
@@ -186,11 +190,34 @@ export default function ProfileScreen() {
   );
 }
 
+/** US-12: rank-ul și punctele din spatele lui; se actualizează după fiecare meci finalizat. */
+function RankCard({ rank }: { rank: RankStanding }) {
+  return (
+    <Card>
+      <View style={styles.rankRow}>
+        <IconBubble icon="🏆" />
+        <View style={styles.headerText}>
+          {rank.position !== null && <Text style={styles.rankValue}>Rank {rank.position}</Text>}
+          <Text style={styles.rankPoints}>{countLabel(rank.points, "punct", "puncte")}</Text>
+        </View>
+      </View>
+      <Text style={styles.rankHint}>
+        După fiecare meci câștigi sau pierzi puncte, în funcție de rank-ul tău față de media meciului: cu cât ești mai
+        jos față de medie, cu atât câștigi mai mult și pierzi mai puțin.
+      </Text>
+    </Card>
+  );
+}
+
 const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 14 },
   headerText: { flex: 1, gap: 4 },
   name: { fontSize: 20, fontWeight: "800", color: colors.text },
   email: { fontSize: 14, color: colors.textMuted },
   firstLabel: { marginTop: 0 },
+  rankRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  rankValue: { fontSize: 24, fontWeight: "800", color: colors.primaryPressed },
+  rankPoints: { fontSize: 14, color: colors.text, fontWeight: "600" },
+  rankHint: { fontSize: 13, color: colors.textMuted, marginTop: 10 },
   footerButton: { marginTop: 8 },
 });
