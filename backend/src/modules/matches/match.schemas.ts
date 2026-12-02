@@ -5,6 +5,8 @@ import { MATCH_OCCUPANCIES } from "./match.rules";
 
 export const matchPaginationSchema = z.strictObject(paginationShape);
 export const matchIdSchema = z.object({ id: z.uuid() });
+/** Un participant anume al unui meci (`/api/matches/:id/participants/:userId`). */
+export const matchParticipantParamsSchema = z.object({ id: z.uuid(), userId: z.uuid() });
 export const joinMatchSchema = z.strictObject({}).default({});
 export const matchAgeCategorySchema = z.enum(["U12", "U15", "U18", "SENIOR", "VETERANS_35_PLUS"]);
 export const createMatchSchema = z.strictObject({
@@ -27,6 +29,23 @@ export const matchListQuerySchema = z.strictObject({
   ageCategory: matchAgeCategorySchema.optional(),
   occupancy: z.enum(MATCH_OCCUPANCIES).optional(),
 });
+/** US-14: maximul de goluri al unei echipe, ca să prindă greșelile de tastare. */
+export const MAX_SCORE = 99;
+const score = z.number().int("Scorul trebuie să fie un număr întreg.").min(0, "Scorul nu poate fi negativ.")
+  .max(MAX_SCORE, `Scorul poate fi cel mult ${MAX_SCORE}.`);
+const team = z.array(z.uuid()).max(200);
+
+/** US-14: rezultatul meciului; aceeași formă la introducere și la corectarea Administratorului. */
+export const matchResultSchema = z.strictObject({ scoreA: score, scoreB: score, teamA: team, teamB: team });
+
+/** US-14: meciurile încheiate. `mine`: create sau jucate de mine; `all`: toate (doar Administrator). */
+export const endedMatchesQuerySchema = z.strictObject({
+  ...paginationShape,
+  scope: z.enum(["mine", "all"]).default("mine"),
+});
+
 export type CreateMatchInput = z.infer<typeof createMatchSchema>;
 export type MatchPagination = z.infer<typeof matchPaginationSchema>;
 export type MatchListQuery = z.infer<typeof matchListQuerySchema>;
+export type MatchResultInput = z.infer<typeof matchResultSchema>;
+export type EndedMatchesQuery = z.infer<typeof endedMatchesQuerySchema>;

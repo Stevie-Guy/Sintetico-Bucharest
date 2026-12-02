@@ -1,5 +1,7 @@
 import type { MatchAgeCategory } from "../../src/generated/prisma/enums";
-import { requireMatchingAge, searchPattern, validateMatchTime } from "../../src/modules/matches/match.rules";
+import {
+  participantsCanSubmitFrom, requireCanSubmitResult, requireMatchingAge, searchPattern, validateMatchTime, validateTeams,
+} from "../../src/modules/matches/match.rules";
 
 const now = new Date("2026-11-17T10:00:00Z");
 const reservation = { startsAtUtc: new Date("2026-11-18T10:00:00Z"), endsAtUtc: new Date("2026-11-18T11:00:00Z") };
@@ -43,5 +45,57 @@ describe("textul căutat în meciuri (US-09)", () => {
   });
   it("caută literal caracterele speciale ale LIKE", () => {
     expect(searchPattern(String.raw`50%_a\b`)).toBe(String.raw`%50\%\_a\\b%`);
+  });
+});
+
+describe("cine și când introduce rezultatul (US-14)", () => {
+  const endsAt = new Date("2026-11-18T11:00:00Z");
+  const scheduled = { endsAt, status: "SCHEDULED" as const };
+  const creator = { isCreator: true, isParticipant: false };
+  const participant = { isCreator: false, isParticipant: true };
+  const at = (iso: string) => new Date(iso);
+
+  it("participanții pot introduce rezultatul la 2 ore după final", () => {
+    expect(participantsCanSubmitFrom(endsAt)).toEqual(at("2026-11-18T13:00:00Z"));
+  });
+  it("creatorul poate introduce rezultatul exact de la ora de final, chiar dacă nu e înscris", () => {
+    expect(() => requireCanSubmitResult(scheduled, creator, endsAt)).not.toThrow();
+  });
+  it.each([creator, participant])("nimeni nu introduce rezultatul înainte de final", (user) => {
+    expect(() => requireCanSubmitResult(scheduled, user, at("2026-11-18T10:59:59Z")))
+      .toThrow(expect.objectContaining({ code: "MATCH_NOT_ENDED" }));
+  });
+  it("participantul așteaptă perioada de prioritate a creatorului", () => {
+    expect(() => requireCanSubmitResult(scheduled, participant, at("2026-11-18T12:59:59Z")))
+      .toThrow(expect.objectContaining({ code: "CREATOR_PRIORITY", status: 403 }));
+    expect(() => requireCanSubmitResult(scheduled, participant, at("2026-11-18T13:00:00Z"))).not.toThrow();
+  });
+  it("cine nu e creator sau participant nu poate introduce rezultatul", () => {
+    expect(() => requireCanSubmitResult(scheduled, { isCreator: false, isParticipant: false }, at("2026-11-19T00:00:00Z")))
+      .toThrow(expect.objectContaining({ code: "NOT_MATCH_MEMBER", status: 403 }));
+  });
+  it.each([creator, participant])("rezultatul se introduce o singură dată", (user) => {
+    expect(() => requireCanSubmitResult({ endsAt, status: "FINISHED" }, user, at("2026-11-19T00:00:00Z")))
+      .toThrow(expect.objectContaining({ code: "RESULT_ALREADY_SUBMITTED", status: 409 }));
+  });
+});
+
+describe("echipele din rezultat (US-14)", () => {
+  const players = ["a", "b", "c", "d"];
+  it("acceptă toți participanții împărțiți în două echipe, chiar inegale", () => {
+    expect(() => validateTeams(players, ["a", "b"], ["c", "d"])).not.toThrow();
+    expect(() => validateTeams(players, ["a"], ["b", "c", "d"])).not.toThrow();
+  });
+  it("cere cel puțin 2 participanți", () => {
+    expect(() => validateTeams(["a"], ["a"], [])).toThrow(expect.objectContaining({ code: "NOT_ENOUGH_PARTICIPANTS" }));
+  });
+  it.each([
+    ["o echipă goală", ["a", "b", "c", "d"], []],
+    ["un jucător lipsă", ["a", "b"], ["c"]],
+    ["un jucător în ambele echipe", ["a", "b"], ["b", "c", "d"]],
+    ["un jucător dublat în aceeași echipă", ["a", "a", "b"], ["c", "d"]],
+    ["cineva neînscris", ["a", "b"], ["c", "d", "x"]],
+  ])("respinge %s", (_label, teamA, teamB) => {
+    expect(() => validateTeams(players, teamA, teamB)).toThrow(expect.objectContaining({ code: "INVALID_TEAMS", status: 400 }));
   });
 });

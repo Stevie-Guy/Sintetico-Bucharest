@@ -30,12 +30,14 @@ backend/
     errors/             AppError: erori cu mesaj pentru utilizator
     middleware/         CORS, autentificare (requireAuth), roluri (requireRole), profil complet (requireCompleteProfile), validarea corpului cererii (Zod), tratarea erorilor
     modules/<domeniu>/  câte un folder pe domeniu: rute, scheme Zod, servicii
+    modules/rank/       formula rank-ului (`rank-formula.ts`, fără bază de date, cu teste unitare) și aplicarea ei în tranzacția rezultatului (`rank.service.ts`)
     scripts/            comenzi rulate manual cu `npm run` (ex. create-admin, db:seed pentru datele demo), excluse din coverage
     generated/prisma/   clientul Prisma generat (nu se urcă pe GitHub)
   tests/
     unit/               logică pură, fără bază de date
     integration/        API-ul prin Supertest, pe db-test
 mobile/
+  assets/icons/        iconițe PNG proprii (negre, colorate în aplicație cu `tintColor`)
   .env.example          EXPO_PUBLIC_API_URL (opțional), EXPO_PUBLIC_API_PORT (copiat în mobile/.env)
   src/
     app/                ecranele (Expo Router: fiecare fișier e o rută)
@@ -46,7 +48,7 @@ mobile/
     theme.ts            culorile, razele colțurilor și umbra cardurilor; ecranele nu folosesc culori scrise direct
 ```
 
-Convenții pentru interfața mobilă: ecranele se compun din componentele din `components/ui.tsx` și `components/form.tsx`. Acțiunea principală a unui ecran stă în `footer`-ul lui `Screen`, fixată jos. Iconițele sunt emoji, ca să nu fie nevoie de o bibliotecă de iconițe.
+Convenții pentru interfața mobilă: ecranele se compun din componentele din `components/ui.tsx` și `components/form.tsx`. Acțiunea principală a unui ecran stă în `footer`-ul lui `Screen`, fixată jos. Iconițele sunt emoji, ca să nu fie nevoie de o bibliotecă de iconițe. Excepție: iconițele proprii stau ca PNG negru pe fundal transparent în `mobile/assets/icons/` și se afișează cu `Image`, colorate cu `tintColor` din `theme.ts` (ex. săgețile de rank din `features/matches/rank-gap-arrow.tsx`).
 
 # Versiuni folosite
 
@@ -75,4 +77,5 @@ Convenții pentru interfața mobilă: ecranele se compun din componentele din `c
 - CORS: API-ul acceptă cereri din browser doar de la originile din `CORS_ORIGINS`. Aplicația de pe telefon nu are nevoie de CORS; e folosit pentru varianta web a aplicației (`npm run web` în `mobile/`).
 - Listele se paginează cu `?page=&pageSize=` (implicit 1 și 20, maxim 100; `paginationShape` din `modules/reservations/reservation.schemas.ts`) și răspund cu `{ <entități>, page, pageSize, hasMore }`.
 - Filtrele unei liste se trimit ca parametri de query, validați cu Zod (`parseInput`), și se aplică în baza de date, nu în aplicație, ca lista să rămână paginată. Când un filtru nu se poate exprima în Prisma (ex. comparații între coloane și numărări), pagina de id-uri se alege cu `$queryRaw` și `Prisma.sql` (valorile ca parametri, niciodată concatenate), iar entitățile se citesc apoi cu Prisma (exemplu: `listMatches` din `modules/matches/match.service.ts`).
+- Când o tranzacție blochează mai multe rânduri din același tabel (ex. conturile participanților, la aplicarea rank-ului), le blochează cu `SELECT … FOR UPDATE` în ordinea id-ului, ca două tranzacții cu rânduri comune să nu se blocheze reciproc.
 - Erorile au mereu forma `{ "error": { "code", "message", "fields"? } }`: `code` în engleză pentru cod, `message` în română pentru utilizator, `fields` cu erorile pe fiecare câmp.

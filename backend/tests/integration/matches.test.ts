@@ -362,3 +362,292 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     }
   });
 });
+
+describe("rezultatul meciului (US-14)", () => {
+  let matchId: string, third: Account;
+  const HOUR = 3600000;
+  const submit = (body: object, user = player, id = matchId) => request(app).post(`/api/matches/${id}/result`).set("Authorization", user.token).send(body);
+  const correct = (body: object, user: Account, id = matchId) => request(app).put(`/api/matches/${id}/result`).set("Authorization", user.token).send(body);
+  const ended = (user = player, query = "") => request(app).get(`/api/matches/ended${query}`).set("Authorization", user.token);
+  /** Mută meciul în trecut: s-a terminat acum `msAgo` milisecunde. */
+  const endMatch = (msAgo: number, id = matchId) => prisma.match.update({ where: { id }, data: {
+    startsAt: new Date(Date.now() - msAgo - HOUR), endsAt: new Date(Date.now() - msAgo),
+  } });
+  const teams = () => ({ scoreA: 4, scoreB: 2, teamA: [otherPlayer.id], teamB: [third.id] });
+  const teamOf = (listed: { user: { id: string }; team: string | null }[]) => Object.fromEntries(listed.map((p) => [p.user.id, p.team]));
+  const ids = (response: request.Response) => response.body.matches.map((m: { id: string }) => m.id);
+
+  beforeEach(async () => {
+    third = await account();
+    matchId = (await create().expect(201)).body.match.id;
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+  });
+
+  it("creatorul introduce rezultatul după final; meciul devine FINISHED, cu echipele salvate", async () => {
+    expect(teamOf((await participants(matchId).expect(200)).body.participants)).toEqual({ [otherPlayer.id]: null, [third.id]: null });
+    await endMatch(60000);
+    const { body } = await submit(teams()).expect(201);
+    expect(body.match).toMatchObject({
+      id: matchId, status: "FINISHED",
+      result: { scoreA: 4, scoreB: 2, submittedBy: { id: player.id }, correctedAt: null },
+    });
+    expect((await details(matchId).expect(200)).body.match.result).toEqual(body.match.result);
+    expect(teamOf((await participants(matchId).expect(200)).body.participants)).toEqual({ [otherPlayer.id]: "A", [third.id]: "B" });
+  });
+
+  it("nu se poate introduce înainte de ora de final", async () => {
+    expect((await submit(teams()).expect(409)).body.error.code).toBe("MATCH_NOT_ENDED");
+    expect((await details(matchId).expect(200)).body.match).toMatchObject({ status: "SCHEDULED", result: null });
+  });
+
+  it("participanții introduc rezultatul doar după 2 ore de la final; cei neînscriși niciodată", async () => {
+    await endMatch(HOUR);
+    expect((await submit(teams(), otherPlayer).expect(403)).body.error.code).toBe("CREATOR_PRIORITY");
+    const outsider = await account();
+    await endMatch(3 * HOUR);
+    expect((await submit(teams(), outsider).expect(403)).body.error.code).toBe("NOT_MATCH_MEMBER");
+    const { body } = await submit(teams(), third).expect(201);
+    expect(body.match.result.submittedBy.id).toBe(third.id);
+  });
+
+  it("rezultatul introdus nu mai poate fi schimbat de jucători, nici prin cereri simultane", async () => {
+    await endMatch(3 * HOUR);
+    const responses = await Promise.all([submit(teams()), submit({ ...teams(), scoreA: 0 }, otherPlayer), submit(teams(), third)]);
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(responses.filter((r) => r.status === 409).every((r) => r.body.error.code === "RESULT_ALREADY_SUBMITTED")).toBe(true);
+    const saved = responses.find((r) => r.status === 201)?.body.match.result;
+    await submit({ ...teams(), scoreA: 9 }).expect(409);
+    expect((await details(matchId).expect(200)).body.match.result).toEqual(saved);
+  });
+
+  it("validează echipele față de participanți și corpul cererii", async () => {
+    await endMatch(60000);
+    for (const body of [
+      { ...teams(), teamB: [] },
+      { ...teams(), teamB: [third.id, player.id] },
+      { ...teams(), teamB: [otherPlayer.id] },
+      { ...teams(), teamA: [otherPlayer.id, otherPlayer.id] },
+    ]) {
+      expect((await submit(body).expect(400)).body.error.code).toBe("INVALID_TEAMS");
+    }
+    for (const body of [{ ...teams(), scoreA: -1 }, { ...teams(), scoreB: "2" }, { ...teams(), status: "SCHEDULED" }, { scoreA: 1, scoreB: 1 }]) {
+      expect((await submit(body).expect(400)).body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect((await details(matchId).expect(200)).body.match.status).toBe("SCHEDULED");
+  });
+
+  it("un meci cu mai puțin de 2 participanți nu poate primi rezultat", async () => {
+    const lonely = (await create({}, player, await reserve()).expect(201)).body.match.id;
+    await join(lonely, otherPlayer).expect(201);
+    await endMatch(60000, lonely);
+    expect((await submit({ scoreA: 1, scoreB: 0, teamA: [otherPlayer.id], teamB: [] }, player, lonely).expect(409)).body.error.code)
+      .toBe("NOT_ENOUGH_PARTICIPANTS");
+  });
+
+  it("cere autentificare, rol de jucător, profil complet și un meci existent", async () => {
+    await request(app).post(`/api/matches/${matchId}/result`).send(teams()).expect(401);
+    await submit(teams(), owner).expect(403);
+    expect((await submit(teams(), otherPlayer, randomUUID()).expect(404)).body.error.code).toBe("MATCH_NOT_FOUND");
+    await submit(teams(), otherPlayer, "bad").expect(400);
+    await prisma.user.update({ where: { id: player.id }, data: { phoneNumber: null } });
+    expect((await submit(teams()).expect(403)).body.error.code).toBe("PROFILE_INCOMPLETE");
+  });
+
+  it("Administratorul corectează scorul și componența echipelor; ceilalți nu pot", async () => {
+    const admin = await account("ADMIN");
+    await endMatch(60000);
+    expect((await correct(teams(), admin).expect(409)).body.error.code).toBe("RESULT_NOT_SUBMITTED");
+    await submit(teams()).expect(201);
+    for (const user of [player, otherPlayer, owner, await account("CHAMPIONSHIP_ORGANIZER")]) {
+      await correct(teams(), user).expect(403);
+    }
+    const { body } = await correct({ scoreA: 1, scoreB: 1, teamA: [third.id], teamB: [otherPlayer.id] }, admin).expect(200);
+    expect(body.match).toMatchObject({ status: "FINISHED", result: { scoreA: 1, scoreB: 1, submittedBy: { id: player.id } } });
+    expect(body.match.result.correctedAt).not.toBeNull();
+    expect(teamOf((await participants(matchId).expect(200)).body.participants)).toEqual({ [otherPlayer.id]: "B", [third.id]: "A" });
+    expect((await correct({ ...teams(), teamB: [] }, admin).expect(400)).body.error.code).toBe("INVALID_TEAMS");
+    expect((await details(matchId).expect(200)).body.match.result.scoreA).toBe(1);
+  });
+
+  it("baza de date refuză un meci FINISHED fără scor", async () => {
+    await expect(prisma.match.update({ where: { id: matchId }, data: { status: "FINISHED" } })).rejects.toThrow();
+  });
+
+  it("lista meciurilor încheiate: create sau jucate de mine; toate doar pentru Administrator", async () => {
+    const outsider = await account();
+    const other = (await create({}, otherPlayer, await reserve(otherPlayer)).expect(201)).body.match.id;
+    const future = (await create({}, player, await reserve()).expect(201)).body.match.id;
+    await endMatch(HOUR);
+    await endMatch(2 * HOUR, other);
+    expect(ids(await ended(player).expect(200))).toEqual([matchId]);
+    expect(ids(await ended(otherPlayer).expect(200))).toEqual([matchId, other]);
+    expect(ids(await ended(third).expect(200))).toEqual([matchId]);
+    expect(ids(await ended(outsider).expect(200))).toEqual([]);
+    expect((await ended(player, "?scope=all").expect(403)).body.error.code).toBe("FORBIDDEN");
+    const all = await ended(await account("ADMIN"), "?scope=all&pageSize=1").expect(200);
+    expect(all.body.hasMore).toBe(true);
+    expect(ids(all)).toEqual([matchId]);
+    expect(ids(await ended(player).expect(200))).not.toContain(future);
+    await ended(player, "?scope=bad").expect(400);
+    await request(app).get("/api/matches/ended").expect(401);
+  });
+});
+
+describe("rank-ul jucătorilor și al meciului (US-12, US-13, US-15, US-16)", () => {
+  let matchId: string, third: Account, admin: Account;
+  const setRank = (user: Account, rankPoints: number) => prisma.user.update({ where: { id: user.id }, data: { rankPoints } });
+  const rankOf = async (user: Account) => (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).rankPoints;
+  const profile = (user: Account) => request(app).get("/api/profile").set("Authorization", user.token);
+  const submit = (body: object, user = player) => request(app).post(`/api/matches/${matchId}/result`).set("Authorization", user.token).send(body);
+  const correct = (body: object) => request(app).put(`/api/matches/${matchId}/result`).set("Authorization", admin.token).send(body);
+  const endMatch = () => prisma.match.update({ where: { id: matchId }, data: {
+    startsAt: new Date(Date.now() - 2 * 3600000), endsAt: new Date(Date.now() - 60000),
+  } });
+  const gapOf = async () => Object.fromEntries((await participants(matchId).expect(200)).body.participants
+    .map((p: { user: { id: string }; rankGap: string | null }) => [p.user.id, p.rankGap]));
+
+  beforeEach(async () => {
+    third = await account();
+    admin = await account("ADMIN");
+    matchId = (await create().expect(201)).body.match.id;
+  });
+
+  it("contul nou pornește de la 0 puncte; profilul arată rank-ul (poziția după puncte printre toți jucătorii)", async () => {
+    const { body } = await profile(player).expect(200);
+    expect(body.user.rank).toEqual({ points: 0, position: 1 });
+    expect(body.user).not.toHaveProperty("rankPoints");
+    await setRank(otherPlayer, 100);
+    await setRank(third, 100);
+    expect((await profile(player).expect(200)).body.user.rank).toEqual({ points: 0, position: 3 });
+    expect((await profile(third).expect(200)).body.user.rank).toEqual({ points: 100, position: 1 });
+    // Administratorul de teren nu joacă meciuri, deci nu are rank, iar punctele lui nu contează pentru ceilalți.
+    await setRank(owner, 500);
+    expect((await profile(owner).expect(200)).body.user.rank).toEqual({ points: 500, position: null });
+    expect((await profile(third).expect(200)).body.user.rank.position).toBe(1);
+  });
+
+  it("rank-ul mediu: indisponibil fără participanți, recalculat la fiecare înscriere", async () => {
+    expect((await details(matchId).expect(200)).body.match.averageRank).toBeNull();
+    await setRank(otherPlayer, 900);
+    await join(matchId, otherPlayer).expect(201);
+    expect((await details(matchId).expect(200)).body.match.averageRank).toBe(900);
+    await setRank(third, 1250);
+    const joined = await join(matchId, third).expect(201);
+    expect(joined.body.match.averageRank).toBe(1075);
+    expect((await list().expect(200)).body.matches[0].averageRank).toBe(1075);
+    // Anularea unei înscrieri (fără rută încă) se reflectă la următoarea citire.
+    await prisma.matchParticipant.delete({ where: { matchId_userId: { matchId, userId: third.id } } });
+    expect((await details(matchId).expect(200)).body.match.averageRank).toBe(900);
+  });
+
+  it("semnalează în lobby jucătorii cu cel puțin 200 (o săgeată) sau 500 (două) de puncte față de medie, fără să le arate punctele", async () => {
+    await setRank(otherPlayer, 700);
+    await setRank(third, 1300);
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+    expect(await gapOf()).toEqual({ [otherPlayer.id]: "BELOW", [third.id]: "ABOVE" });
+    const fourth = await account();
+    await setRank(fourth, 1000);
+    await join(matchId, fourth).expect(201);
+    expect(await gapOf()).toEqual({ [otherPlayer.id]: "BELOW", [third.id]: "ABOVE", [fourth.id]: null });
+    const fifth = await account();
+    await setRank(fifth, 2500);
+    await join(matchId, fifth).expect(201);
+    // Media e acum 1375.
+    expect(await gapOf()).toEqual({ [otherPlayer.id]: "FAR_BELOW", [third.id]: null, [fourth.id]: "BELOW", [fifth.id]: "FAR_ABOVE" });
+    const listed = (await participants(matchId).expect(200)).body.participants;
+    expect(listed[0].user).toEqual({ id: otherPlayer.id, name: "Test" });
+  });
+
+  it("după rezultat, rank-urile se actualizează după media meciului; media și semnalele rămân cele dinainte de meci", async () => {
+    await setRank(otherPlayer, 800);
+    await setRank(third, 1200);
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+    await endMatch();
+    await submit({ scoreA: 3, scoreB: 1, teamA: [otherPlayer.id], teamB: [third.id] }).expect(201);
+    // Media e 1000: cel de sub medie câștigă mai mult, cel de peste medie pierde mai mult.
+    expect(await rankOf(otherPlayer)).toBe(846);
+    expect(await rankOf(third)).toBe(1154);
+    expect((await details(matchId).expect(200)).body.match.averageRank).toBe(1000);
+    expect(await gapOf()).toEqual({ [otherPlayer.id]: "BELOW", [third.id]: "ABOVE" });
+    // Creatorul nu e înscris, deci punctele lui nu se schimbă.
+    expect(await rankOf(player)).toBe(0);
+  });
+
+  it("corectarea Administratorului anulează variațiile vechi și le aplică pe cele noi", async () => {
+    await setRank(otherPlayer, 1000);
+    await setRank(third, 1000);
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+    await endMatch();
+    await submit({ scoreA: 2, scoreB: 0, teamA: [otherPlayer.id], teamB: [third.id] }).expect(201);
+    expect([await rankOf(otherPlayer), await rankOf(third)]).toEqual([1030, 970]);
+    await correct({ scoreA: 0, scoreB: 2, teamA: [otherPlayer.id], teamB: [third.id] }).expect(200);
+    expect([await rankOf(otherPlayer), await rankOf(third)]).toEqual([970, 1030]);
+    await correct({ scoreA: 1, scoreB: 1, teamA: [third.id], teamB: [otherPlayer.id] }).expect(200);
+    expect([await rankOf(otherPlayer), await rankOf(third)]).toEqual([1000, 1000]);
+  });
+
+  it("rank-ul nu devine negativ", async () => {
+    await setRank(otherPlayer, 3);
+    await setRank(third, 3);
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+    await endMatch();
+    await submit({ scoreA: 1, scoreB: 0, teamA: [third.id], teamB: [otherPlayer.id] }).expect(201);
+    expect([await rankOf(otherPlayer), await rankOf(third)]).toEqual([0, 33]);
+    await expect(setRank(otherPlayer, -1)).rejects.toThrow();
+  });
+
+  it("actualizarea e atomică: dacă un jucător nu poate fi actualizat, nu se salvează nici rezultatul", async () => {
+    await join(matchId, otherPlayer).expect(201);
+    await join(matchId, third).expect(201);
+    await endMatch();
+    // Un trigger de test refuză actualizarea punctelor celui de-al doilea jucător, după ce primul a fost scris.
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION fail_rank() RETURNS trigger AS $$
+      BEGIN IF NEW.id = '${third.id}' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe("CREATE TRIGGER fail_rank BEFORE UPDATE OF rank_points ON users FOR EACH ROW EXECUTE FUNCTION fail_rank()");
+    try {
+      await submit({ scoreA: 1, scoreB: 0, teamA: [otherPlayer.id], teamB: [third.id] }).expect(500);
+    } finally {
+      await prisma.$executeRawUnsafe("DROP TRIGGER fail_rank ON users");
+      await prisma.$executeRawUnsafe("DROP FUNCTION fail_rank");
+    }
+    expect([await rankOf(otherPlayer), await rankOf(third)]).toEqual([0, 0]);
+    expect((await details(matchId).expect(200)).body.match).toMatchObject({ status: "SCHEDULED", result: null });
+  });
+});
+
+describe("detaliile unui participant", () => {
+  const playerDetails = (matchId: string, userId: string, user: Account) =>
+    request(app).get(`/api/matches/${matchId}/participants/${userId}`).set("Authorization", user.token);
+  let matchId: string;
+
+  beforeEach(async () => {
+    matchId = (await create().expect(201)).body.match.id;
+    await prisma.user.update({ where: { id: otherPlayer.id }, data: { preferredPosition: "ATACANT", dominantFoot: "STANGA", rankPoints: 150 } });
+    await join(matchId, otherPlayer).expect(201);
+  });
+
+  it("oricine vede numele, poziția, piciorul și rank-ul; telefonul doar creatorul meciului și Administratorul", async () => {
+    const stranger = await account();
+    const { body } = await playerDetails(matchId, otherPlayer.id, stranger).expect(200);
+    expect(body.player).toEqual({
+      id: otherPlayer.id, name: "Test", preferredPosition: "ATACANT", dominantFoot: "STANGA", rank: { points: 150, position: 1 },
+    });
+    expect(JSON.stringify(body)).not.toMatch(/phoneNumber|email|dateOfBirth|rankPoints/);
+    // Nici participantul însuși nu primește telefonul aici, dacă nu e creatorul.
+    expect((await playerDetails(matchId, otherPlayer.id, otherPlayer).expect(200)).body.player).not.toHaveProperty("phoneNumber");
+    for (const viewer of [player, await account("ADMIN")]) {
+      expect((await playerDetails(matchId, otherPlayer.id, viewer).expect(200)).body.player.phoneNumber).toBe("+40700000000");
+    }
+  });
+
+  it("refuză un cont care nu e înscris la meci și un meci inexistent", async () => {
+    expect((await playerDetails(matchId, player.id, otherPlayer).expect(404)).body.error.code).toBe("PARTICIPANT_NOT_FOUND");
+    expect((await playerDetails(randomUUID(), otherPlayer.id, player).expect(404)).body.error.code).toBe("MATCH_NOT_FOUND");
+    await playerDetails(matchId, "nu-e-uuid", player).expect(400);
+  });
+});

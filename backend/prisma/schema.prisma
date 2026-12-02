@@ -54,16 +54,22 @@ model User {
   preferredPosition PlayerPosition? @map("preferred_position")
   dominantFoot      DominantFoot?   @map("dominant_foot")
   phoneNumber       String?         @map("phone_number") @db.VarChar(12)
+  // US-12: punctele din spatele rank-ului; pornesc de la INITIAL_RANK (0) din modules/rank/rank-formula.ts; nu poate fi negativ.
+  rankPoints        Int             @default(0) @map("rank_points")
   createdAt         DateTime        @default(now()) @map("created_at")
   updatedAt         DateTime        @updatedAt @map("updated_at")
 
-  sessions Session[]
-  terenuri Teren[]
-  reservations Reservation[]
-  notifications Notification[]
-  createdMatches Match[]
-  matchParticipations MatchParticipant[]
-  
+  sessions              Session[]
+  terenuri              Teren[]
+  reservations          Reservation[]
+  notifications         Notification[]
+  createdMatches        Match[]            @relation("MatchCreator")
+  submittedMatchResults Match[]            @relation("MatchResultSubmitter")
+  correctedMatchResults Match[]            @relation("MatchResultCorrector")
+  matchParticipations   MatchParticipant[]
+
+  // Poziția în clasament se calculează numărând jucătorii cu mai multe puncte.
+  @@index([rankPoints])
   @@map("users")
 }
 
@@ -81,57 +87,53 @@ model Session {
   @@map("sessions")
 }
 
-
 model Teren {
-  id            String   @id @default(uuid()) @db.Uuid
-  nume          String   @db.VarChar(255)
-  adresa        String   @db.Text
+  id            String @id @default(uuid()) @db.Uuid
+  nume          String @db.VarChar(255)
+  adresa        String @db.Text
   sector        Sector
-  numarJucatori Int      @map("numar_jucatori")
-  
-  adminId       String   @map("admin_id") @db.Uuid
-  admin         User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
-  
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  numarJucatori Int    @map("numar_jucatori")
+
+  adminId String @map("admin_id") @db.Uuid
+  admin   User   @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+  operatingHours        FieldOperatingHours?
+  availabilityIntervals FieldAvailability[]
+  reservations          Reservation[]
 
   @@index([adminId])
-  operatingHours FieldOperatingHours?
-  availabilityIntervals FieldAvailability[]
-  reservations Reservation[]
-
   @@map("terenuri")
 }
 
 // Ore locale Europe/Bucharest, în minute de la miezul nopții.
 // Un singur program zilnic, aplicabil tuturor datelor.
 model FieldOperatingHours {
-  fieldId     String   @id @map("field_id") @db.Uuid
-  field       Teren    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
-  opensAt     Int      @map("opens_at")
-  closesAt    Int      @map("closes_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  fieldId   String   @id @map("field_id") @db.Uuid
+  field     Teren    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  opensAt   Int      @map("opens_at")
+  closesAt  Int      @map("closes_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("field_operating_hours")
 }
 
 model FieldAvailability {
-  version     Int      @default(1)
-  id          String   @id @default(uuid()) @db.Uuid
-  fieldId     String   @map("field_id") @db.Uuid
-  field       Teren    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
-  date        DateTime @db.Date
-  startsAt    Int      @map("starts_at")
-  endsAt      Int      @map("ends_at")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  @@index([fieldId, date, startsAt])
+  version      Int           @default(1)
+  id           String        @id @default(uuid()) @db.Uuid
+  fieldId      String        @map("field_id") @db.Uuid
+  field        Teren         @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  date         DateTime      @db.Date
+  startsAt     Int           @map("starts_at")
+  endsAt       Int           @map("ends_at")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
   reservations Reservation[]
 
+  @@index([fieldId, date, startsAt])
   @@map("field_availability")
 }
-
 
 enum ReservationStatus {
   PENDING
@@ -146,22 +148,22 @@ enum NotificationType {
 }
 
 model Reservation {
-  id             String            @id @default(uuid()) @db.Uuid
-  fieldId        String            @map("field_id") @db.Uuid
-  field          Teren             @relation(fields: [fieldId], references: [id], onDelete: Cascade)
-  playerId       String            @map("player_id") @db.Uuid
-  player         User              @relation(fields: [playerId], references: [id], onDelete: Cascade)
-  availabilityId String?           @map("availability_id") @db.Uuid
+  id             String             @id @default(uuid()) @db.Uuid
+  fieldId        String             @map("field_id") @db.Uuid
+  field          Teren              @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  playerId       String             @map("player_id") @db.Uuid
+  player         User               @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  availabilityId String?            @map("availability_id") @db.Uuid
   availability   FieldAvailability? @relation(fields: [availabilityId], references: [id], onDelete: SetNull)
   // Copie a intervalului la rezervare: istoricul nu se schimbă odată cu disponibilitatea.
-  date           DateTime          @db.Date
-  startsAt       Int               @map("starts_at")
-  endsAt         Int               @map("ends_at")
-  startsAtUtc    DateTime          @map("starts_at_utc") @db.Timestamptz(3)
-  endsAtUtc      DateTime          @map("ends_at_utc") @db.Timestamptz(3)
-  status         ReservationStatus @default(PENDING)
-  createdAt      DateTime          @default(now()) @map("created_at")
-  decidedAt      DateTime?         @map("decided_at")
+  date           DateTime           @db.Date
+  startsAt       Int                @map("starts_at")
+  endsAt         Int                @map("ends_at")
+  startsAtUtc    DateTime           @map("starts_at_utc") @db.Timestamptz(3)
+  endsAtUtc      DateTime           @map("ends_at_utc") @db.Timestamptz(3)
+  status         ReservationStatus  @default(PENDING)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  decidedAt      DateTime?          @map("decided_at")
   notifications  Notification[]
   match          Match?
 
@@ -187,7 +189,6 @@ model Notification {
   @@map("notifications")
 }
 
-
 enum MatchAgeCategory {
   U12
   U15
@@ -196,30 +197,61 @@ enum MatchAgeCategory {
   VETERANS_35_PLUS
 }
 
+// US-14: un meci e SCHEDULED până la introducerea rezultatului, apoi FINISHED (în aplicație „Finalizat”).
+enum MatchStatus {
+  SCHEDULED
+  FINISHED
+}
+
+// Echipa unui participant, aleasă la introducerea rezultatului.
+enum MatchTeam {
+  A
+  B
+}
+
 model Match {
-  id            String           @id @default(uuid()) @db.Uuid
-  reservationId String           @unique @map("reservation_id") @db.Uuid
-  reservation   Reservation      @relation(fields: [reservationId], references: [id], onDelete: Cascade)
-  creatorId     String           @map("creator_id") @db.Uuid
-  creator       User             @relation(fields: [creatorId], references: [id], onDelete: Cascade)
-  startsAt      DateTime         @map("starts_at") @db.Timestamptz(3)
-  endsAt        DateTime         @map("ends_at") @db.Timestamptz(3)
-  maxPlayers    Int              @map("max_players")
-  ageCategory   MatchAgeCategory @map("age_category")
-  createdAt     DateTime         @default(now()) @map("created_at")
+  id            String             @id @default(uuid()) @db.Uuid
+  reservationId String             @unique @map("reservation_id") @db.Uuid
+  reservation   Reservation        @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  creatorId     String             @map("creator_id") @db.Uuid
+  creator       User               @relation("MatchCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  startsAt      DateTime           @map("starts_at") @db.Timestamptz(3)
+  endsAt        DateTime           @map("ends_at") @db.Timestamptz(3)
+  maxPlayers    Int                @map("max_players")
+  ageCategory   MatchAgeCategory   @map("age_category")
+  createdAt     DateTime           @default(now()) @map("created_at")
   participants  MatchParticipant[]
 
+  // US-14: rezultatul. Scorurile sunt setate exact când meciul e FINISHED (constrângere în baza de date).
+  status              MatchStatus @default(SCHEDULED)
+  scoreA              Int?        @map("score_a")
+  scoreB              Int?        @map("score_b")
+  resultSubmittedById String?     @map("result_submitted_by_id") @db.Uuid
+  resultSubmittedBy   User?       @relation("MatchResultSubmitter", fields: [resultSubmittedById], references: [id], onDelete: SetNull)
+  resultSubmittedAt   DateTime?   @map("result_submitted_at") @db.Timestamptz(3)
+  // Ultima corectare făcută de Administrator; null dacă rezultatul nu a fost corectat.
+  resultCorrectedById String?     @map("result_corrected_by_id") @db.Uuid
+  resultCorrectedBy   User?       @relation("MatchResultCorrector", fields: [resultCorrectedById], references: [id], onDelete: SetNull)
+  resultCorrectedAt   DateTime?   @map("result_corrected_at") @db.Timestamptz(3)
+
   @@index([startsAt, id])
+  @@index([endsAt, id])
   @@index([creatorId])
   @@map("matches")
 }
 
 model MatchParticipant {
-  matchId  String   @map("match_id") @db.Uuid
-  match    Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  userId   String   @map("user_id") @db.Uuid
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  joinedAt DateTime @default(now()) @map("joined_at")
+  matchId    String     @map("match_id") @db.Uuid
+  match      Match      @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  userId     String     @map("user_id") @db.Uuid
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt   DateTime   @default(now()) @map("joined_at")
+  // US-14: null până la introducerea rezultatului.
+  team       MatchTeam?
+  // US-16: rank-ul dinainte de meci și variația aplicată, setate la introducerea rezultatului.
+  // La corectarea Administratorului, variația veche se anulează și se calculează una nouă din `rankBefore`.
+  rankBefore Int?       @map("rank_before")
+  rankChange Int?       @map("rank_change")
 
   @@id([matchId, userId])
   @@index([userId])

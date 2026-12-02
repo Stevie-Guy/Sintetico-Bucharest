@@ -42,12 +42,16 @@ export const positions: { value: PlayerPosition; label: string }[] = [
   { value: "ATACANT", label: "Atacant" },
 ];
 
+export const positionLabel = (p: PlayerPosition) => positions.find((x) => x.value === p)?.label ?? p;
+
 export type DominantFoot = "STANGA" | "DREAPTA" | "AMBIDEXTRU";
 export const feet: { value: DominantFoot; label: string }[] = [
   { value: "STANGA", label: "Stâng" },
   { value: "DREAPTA", label: "Drept" },
   { value: "AMBIDEXTRU", label: "Ambidextru" },
 ];
+
+export const footLabel = (f: DominantFoot) => feet.find((x) => x.value === f)?.label ?? f;
 
 export type ReservationStatus = "PENDING" | "APPROVED" | "REJECTED";
 export const reservationStatuses: { value: ReservationStatus; label: string }[] = [
@@ -57,3 +61,10 @@ export const reservationStatuses: { value: ReservationStatus; label: string }[] 
 ];
 export const reservationStatusLabel = (s: ReservationStatus) =>
   reservationStatuses.find((x) => x.value === s)?.label ?? s;
+
+/** Număr cu substantiv, după regula din română: „1 jucător”, „5 jucători”, „20 de jucători”, „101 jucători”. */
+export function countLabel(count: number, singular: string, plural: string): string {
+  if (count === 1) return `1 ${singular}`;
+  const lastTwo = count % 100;
+  return `${count} ${count === 0 || (lastTwo >= 1 && lastTwo <= 19) ? "" : "de "}${plural}`;
+}
