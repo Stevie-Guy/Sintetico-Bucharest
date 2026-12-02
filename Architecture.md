@@ -40,7 +40,7 @@ mobile/
   src/
     app/                ecranele (Expo Router: fiecare fișier e o rută)
     api/                clientul HTTP; adresa backend-ului o deduce `api-url.ts` (din `expo-constants`) dacă nu e setată în .env
-    components/         componente comune (formulare, butoane, liste de opțiuni, carduri, filtre, selector de zile, bloc de dată, bară de progres, avatar)
+    components/         componente comune (formulare, butoane, liste de opțiuni, carduri, filtre dropdown, calendar pe luni, selector de zile, bloc de dată, bară de progres, avatar)
     features/<domeniu>/ apeluri API și logică pe domenii
     lib/                utilitare fără UI: date și ore (fusul Europe/Bucharest), etichete pentru enum-uri, useResource
     theme.ts            culorile, razele colțurilor și umbra cardurilor; ecranele nu folosesc culori scrise direct
@@ -74,4 +74,5 @@ Convenții pentru interfața mobilă: ecranele se compun din componentele din `c
 - În aplicația mobilă, token-ul stă în `expo-secure-store`; în browser (`npm run web`), în `localStorage`, doar pentru dezvoltare.
 - CORS: API-ul acceptă cereri din browser doar de la originile din `CORS_ORIGINS`. Aplicația de pe telefon nu are nevoie de CORS; e folosit pentru varianta web a aplicației (`npm run web` în `mobile/`).
 - Listele se paginează cu `?page=&pageSize=` (implicit 1 și 20, maxim 100; `paginationShape` din `modules/reservations/reservation.schemas.ts`) și răspund cu `{ <entități>, page, pageSize, hasMore }`.
+- Filtrele unei liste se trimit ca parametri de query, validați cu Zod (`parseInput`), și se aplică în baza de date, nu în aplicație, ca lista să rămână paginată. Când un filtru nu se poate exprima în Prisma (ex. comparații între coloane și numărări), pagina de id-uri se alege cu `$queryRaw` și `Prisma.sql` (valorile ca parametri, niciodată concatenate), iar entitățile se citesc apoi cu Prisma (exemplu: `listMatches` din `modules/matches/match.service.ts`).
 - Erorile au mereu forma `{ "error": { "code", "message", "fields"? } }`: `code` în engleză pentru cod, `message` în română pentru utilizator, `fields` cu erorile pe fiecare câmp.

@@ -3,8 +3,11 @@ import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
 import { lockField } from "../teren/field-lock";
 import { FIELD_TIME_ZONE } from "../teren/slot-time";
-import { requireMatchingAge, validateMatchTime } from "./match.rules";
-import type { CreateMatchInput, MatchPagination } from "./match.schemas";
+import {
+  ALMOST_EMPTY_MAX_PARTICIPANTS, ALMOST_FULL_MAX_FREE_PLACES, DIACRITICS_FROM, DIACRITICS_TO,
+  requireMatchingAge, searchPattern, validateMatchTime, type MatchOccupancy,
+} from "./match.rules";
+import type { CreateMatchInput, MatchListQuery, MatchPagination } from "./match.schemas";
 
 const fieldFields = { id: true, nume: true, adresa: true, sector: true, numarJucatori: true } satisfies Prisma.TerenSelect;
 const matchFields = {
@@ -61,12 +64,47 @@ export async function createMatch(playerId: string, input: CreateMatchInput) {
   }
 }
 
-export async function listMatches({ page, pageSize }: MatchPagination) {
-  const records = await prisma.match.findMany({
-    where: { startsAt: { gt: new Date() } }, select: matchFields,
-    orderBy: [{ startsAt: "asc" }, { id: "asc" }], skip: (page - 1) * pageSize, take: pageSize + 1,
-  });
-  return { matches: records.slice(0, pageSize).map(presentMatch), page, pageSize, hasMore: records.length > pageSize };
+/** Condiția SQL pentru un filtru de ocupare (`n` = participanți, `m.max_players` = locuri). */
+function occupancyCondition(occupancy: MatchOccupancy) {
+  if (occupancy === "ALMOST_FULL") {
+    return Prisma.sql`m.max_players - p.n BETWEEN 1 AND ${ALMOST_FULL_MAX_FREE_PLACES}`;
+  }
+  if (occupancy === "ALMOST_EMPTY") {
+    return Prisma.sql`p.n BETWEEN 1 AND ${ALMOST_EMPTY_MAX_PARTICIPANTS} AND p.n < m.max_players`;
+  }
+  return Prisma.sql`p.n < m.max_players`;
+}
+
+/**
+ * US-09: meciurile viitoare, filtrate și paginate în baza de date. Filtrele se combină (AND).
+ * Ocuparea compară numărul de participanți cu limita meciului, ceea ce Prisma nu poate exprima,
+ * așa că pagina de id-uri se alege în SQL, iar meciurile se citesc apoi cu aceleași câmpuri ca restul API-ului.
+ */
+export async function listMatches({ page, pageSize, q, sector, date, ageCategory, occupancy }: MatchListQuery) {
+  const conditions = [Prisma.sql`m.starts_at > ${new Date()}`];
+  if (sector) conditions.push(Prisma.sql`t.sector = ${sector}::"Sector"`);
+  if (ageCategory) conditions.push(Prisma.sql`m.age_category = ${ageCategory}::"MatchAgeCategory"`);
+  if (date) conditions.push(Prisma.sql`(m.starts_at AT TIME ZONE ${FIELD_TIME_ZONE})::date = ${date}::date`);
+  if (q) {
+    conditions.push(Prisma.sql`translate(lower(t.nume || ' ' || t.adresa), ${DIACRITICS_FROM}, ${DIACRITICS_TO})
+      LIKE ${searchPattern(q)} ESCAPE '\\'`);
+  }
+  if (occupancy) conditions.push(occupancyCondition(occupancy));
+
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT m.id FROM matches m
+    JOIN reservations r ON r.id = m.reservation_id
+    JOIN terenuri t ON t.id = r.field_id
+    CROSS JOIN LATERAL (SELECT count(*)::int AS n FROM match_participants mp WHERE mp.match_id = m.id) p
+    WHERE ${Prisma.join(conditions, " AND ")}
+    ORDER BY m.starts_at ASC, m.id ASC
+    LIMIT ${pageSize + 1} OFFSET ${(page - 1) * pageSize}`;
+  const ids = rows.slice(0, pageSize).map((row) => row.id);
+  const records = await prisma.match.findMany({ where: { id: { in: ids } }, select: matchFields });
+  const byId = new Map(records.map((record) => [record.id, record]));
+  // Un meci șters între cele două citiri lipsește din pagină, fără eroare.
+  const matches = ids.flatMap((id) => { const record = byId.get(id); return record ? [presentMatch(record)] : []; });
+  return { matches, page, pageSize, hasMore: rows.length > pageSize };
 }
 
 export async function getMatch(id: string) {

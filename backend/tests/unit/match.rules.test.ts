@@ -1,5 +1,5 @@
 import type { MatchAgeCategory } from "../../src/generated/prisma/enums";
-import { requireMatchingAge, validateMatchTime } from "../../src/modules/matches/match.rules";
+import { requireMatchingAge, searchPattern, validateMatchTime } from "../../src/modules/matches/match.rules";
 
 const now = new Date("2026-11-17T10:00:00Z");
 const reservation = { startsAtUtc: new Date("2026-11-18T10:00:00Z"), endsAtUtc: new Date("2026-11-18T11:00:00Z") };
@@ -28,5 +28,20 @@ describe("categoria participantului", () => {
   it("cere data nașterii și categoria potrivită", () => {
     expect(() => requireMatchingAge(null, "SENIOR", now)).toThrow(expect.objectContaining({ code: "DATE_OF_BIRTH_REQUIRED" }));
     expect(() => requireMatchingAge(new Date("2000-01-01"), "U18", now)).toThrow(expect.objectContaining({ code: "AGE_CATEGORY_MISMATCH" }));
+  });
+});
+
+describe("textul căutat în meciuri (US-09)", () => {
+  it.each([
+    ["Tei", "%tei%"],
+    ["ȘINCAI", "%sincai%"],
+    ["Ştefan cel Mare", "%stefan cel mare%"],
+    ["Țepeș Vodă", "%tepes voda%"],
+    ["Bâlea Îmi", "%balea imi%"],
+  ])("ignoră majusculele și diacriticele: %s", (text, pattern) => {
+    expect(searchPattern(text)).toBe(pattern);
+  });
+  it("caută literal caracterele speciale ale LIKE", () => {
+    expect(searchPattern(String.raw`50%_a\b`)).toBe(String.raw`%50\%\_a\\b%`);
   });
 });

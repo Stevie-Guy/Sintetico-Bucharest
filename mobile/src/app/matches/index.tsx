@@ -1,11 +1,11 @@
 import { Redirect, router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { formStyles, PrimaryButton, SecondaryButton } from "@/components/form";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { FilterBar, FilterDateDropdown, FilterDropdown } from "@/components/filter-dropdown";
+import { PrimaryButton, SecondaryButton } from "@/components/form";
 import {
   Badge,
   Card,
-  ChipRow,
   DateBlock,
   EmptyState,
   ErrorState,
@@ -16,46 +16,49 @@ import {
 } from "@/components/ui";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
-import { listMatches, type Match } from "@/features/matches/api";
+import { listMatches, type Match, type MatchFilters } from "@/features/matches/api";
 import { getProfile } from "@/features/profile/api";
-import { dateParts, dayOf, formatTime, nextDays, relativeDay } from "@/lib/datetime";
+import { dateParts, dayOf, formatTime, relativeDay } from "@/lib/datetime";
 import {
   matchCategories,
   matchCategoryLabel,
+  matchOccupancies,
   profileCategoryToMatch,
   sectorLabel,
   sectors,
   type MatchAgeCategory,
+  type MatchOccupancy,
   type Sector,
 } from "@/lib/labels";
-import { useResource } from "@/lib/use-resource";
+import { errorMessage, useResource } from "@/lib/use-resource";
 import { colors, radius } from "@/theme";
 
-/** API-ul nu are încă filtre pentru meciuri, așa că se încarcă toate meciurile viitoare și se filtrează aici. */
-async function loadAllMatches(token: string): Promise<Match[]> {
-  const all: Match[] = [];
-  for (let page = 1; page <= 20; page++) {
-    const result = await listMatches(token, page);
-    all.push(...result.matches);
-    if (!result.hasMore) break;
-  }
-  return all;
-}
+/** Căutarea pornește după o scurtă pauză de tastare, nu la fiecare literă. */
+const SEARCH_DELAY_MS = 400;
 
-// US-09: meciurile viitoare, cu filtre combinabile după categorie, zi și sector.
+// US-09: meciurile viitoare, cu căutare și filtre combinabile, aplicate în API.
 export default function MatchesScreen() {
   const session = useSession();
   const { requireProfile } = useProfileGate();
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
   const [category, setCategory] = useState<MatchAgeCategory | null>(null);
   const [day, setDay] = useState<string | null>(null);
   const [sector, setSector] = useState<Sector | null>(null);
-  const [onlyFree, setOnlyFree] = useState(false);
+  const [occupancy, setOccupancy] = useState<MatchOccupancy | null>(null);
   const [categoryPreset, setCategoryPreset] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const filters: MatchFilters = { q: query, sector, date: day, ageCategory: category, occupancy };
   const matches = useResource(
-    () => (session ? loadAllMatches(session.token) : Promise.resolve([])),
-    [session?.token],
+    () => (session ? listMatches(session.token, filters) : Promise.resolve(null)),
+    [session?.token, query, sector, day, category, occupancy],
   );
 
   // Pentru jucători, filtrul de categorie pornește de la categoria lor din profil.
@@ -72,23 +75,35 @@ export default function MatchesScreen() {
 
   if (!session) return <Redirect href="/" />;
 
-  const days = nextDays(14).map((d) => ({ value: d, label: relativeDay(d) }));
+  const list = matches.data?.matches ?? [];
+  const hasFilters = Boolean(query || category || day || sector || occupancy);
 
-  const filtered = (matches.data ?? []).filter(
-    (m) =>
-      (!category || m.ageCategory === category) &&
-      (!day || dayOf(m.startsAt) === day) &&
-      (!sector || m.field.sector === sector) &&
-      (!onlyFree || !m.isFull),
-  );
-  const extraFilters = [day, sector, onlyFree || null].filter(Boolean).length;
-  const hasFilters = Boolean(category) || extraFilters > 0;
+  function clearSearch() {
+    setSearch("");
+    setQuery("");
+  }
 
   function resetFilters() {
+    clearSearch();
     setCategory(null);
     setDay(null);
     setSector(null);
-    setOnlyFree(false);
+    setOccupancy(null);
+  }
+
+  async function loadMore() {
+    if (!session || !matches.data || loadingMore) return;
+    const current = matches.data;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const next = await listMatches(session.token, filters, current.page + 1);
+      matches.setData({ ...next, matches: [...current.matches, ...next.matches] });
+    } catch (err) {
+      setMoreError(errorMessage(err));
+    } finally {
+      setLoadingMore(false);
+    }
   }
 
   return (
@@ -103,46 +118,45 @@ export default function MatchesScreen() {
     >
       <Stack.Screen options={{ title: "Meciuri" }} />
 
-      <Text style={[formStyles.label, styles.firstLabel]}>Categorie</Text>
-      <ChipRow options={matchCategories} selected={category} onSelect={setCategory} allLabel="Toate" scroll />
+      <View style={styles.searchBox}>
+        <Text style={styles.searchIcon}>🔍</Text>
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Caută după teren sau adresă"
+          placeholderTextColor={colors.disabled}
+          style={styles.searchInput}
+          returnKeyType="search"
+          onSubmitEditing={() => setQuery(search.trim())}
+          autoCorrect={false}
+          maxLength={100}
+          accessibilityLabel="Caută meciuri după teren sau adresă"
+        />
+        {search.length > 0 && (
+          <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel="Șterge căutarea" hitSlop={8}>
+            <Text style={styles.searchClear}>✕</Text>
+          </Pressable>
+        )}
+      </View>
 
-      <Pressable
-        onPress={() => setShowFilters((v) => !v)}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: showFilters }}
-        style={styles.filterToggle}
-      >
-        <Text style={styles.filterToggleText}>
-          ⚙️ Mai multe filtre{extraFilters > 0 ? ` (${extraFilters})` : ""}
-        </Text>
-        <Text style={styles.filterToggleText}>{showFilters ? "▲" : "▼"}</Text>
-      </Pressable>
-
-      {showFilters && (
-        <View style={styles.filters}>
-          <Text style={formStyles.label}>Zi</Text>
-          <ChipRow options={days} selected={day} onSelect={setDay} allLabel="Oricând" scroll />
-          <Text style={formStyles.label}>Locație</Text>
-          <ChipRow options={sectors} selected={sector} onSelect={setSector} allLabel="Toate" scroll />
-          <ChipRow
-            options={[{ value: "free", label: "✓ Doar cu locuri libere" }]}
-            selected={onlyFree ? "free" : null}
-            onSelect={() => setOnlyFree((v) => !v)}
-          />
-        </View>
-      )}
+      <FilterBar>
+        <FilterDropdown label="Categorie" options={matchCategories} selected={category} onSelect={setCategory} allLabel="Toate categoriile" />
+        <FilterDateDropdown label="Zi" selected={day} onSelect={setDay} allLabel="Oricând" />
+        <FilterDropdown label="Locație" options={sectors} selected={sector} onSelect={setSector} allLabel="Toate sectoarele" />
+        <FilterDropdown label="Locuri" options={matchOccupancies} selected={occupancy} onSelect={setOccupancy} allLabel="Oricâte" />
+      </FilterBar>
 
       {matches.loading && !matches.data ? (
         <LoadingState />
       ) : matches.error ? (
         <ErrorState message={matches.error} onRetry={matches.reload} />
-      ) : filtered.length === 0 ? (
+      ) : list.length === 0 ? (
         <EmptyState
           icon="⚽"
           title={hasFilters ? "Niciun meci găsit" : "Încă nu sunt meciuri"}
           message={
             hasFilters
-              ? "Niciun meci nu corespunde filtrelor alese. Încearcă să renunți la unele filtre."
+              ? "Niciun meci nu corespunde căutării și filtrelor alese. Încearcă să renunți la unele filtre."
               : "Nu există meciuri viitoare."
           }
           action={hasFilters ? <SecondaryButton label="Șterge filtrele" onPress={resetFilters} /> : undefined}
@@ -150,16 +164,26 @@ export default function MatchesScreen() {
       ) : (
         <View style={styles.list}>
           <View style={uiStyles.row}>
-            <Text style={styles.count}>{filtered.length === 1 ? "1 meci" : `${filtered.length} meciuri`}</Text>
+            <Text style={styles.count}>
+              {matches.data?.hasMore
+                ? `Primele ${list.length} meciuri`
+                : list.length === 1
+                  ? "1 meci"
+                  : `${list.length} meciuri`}
+            </Text>
             {hasFilters && (
               <Pressable onPress={resetFilters} accessibilityRole="button" hitSlop={8}>
                 <Text style={styles.reset}>Șterge filtrele</Text>
               </Pressable>
             )}
           </View>
-          {filtered.map((m) => (
+          {list.map((m) => (
             <MatchCard key={m.id} match={m} />
           ))}
+          {moreError && <Text style={styles.moreError}>{moreError}</Text>}
+          {matches.data?.hasMore && (
+            <SecondaryButton label="Încarcă mai multe" onPress={loadMore} loading={loadingMore} />
+          )}
         </View>
       )}
     </Screen>
@@ -200,24 +224,24 @@ function MatchCard({ match: m }: { match: Match }) {
 }
 
 const styles = StyleSheet.create({
-  firstLabel: { marginTop: 0 },
-  filterToggle: {
+  searchBox: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    minHeight: 44,
+    gap: 8,
+    minHeight: 48,
     paddingHorizontal: 14,
     borderRadius: radius.md,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.borderLight,
-    marginTop: 4,
   },
-  filterToggleText: { fontSize: 15, fontWeight: "600", color: colors.primaryPressed },
-  filters: { marginTop: 4 },
+  searchIcon: { fontSize: 16 },
+  searchInput: { flex: 1, fontSize: 16, color: colors.text, paddingVertical: 10 },
+  searchClear: { fontSize: 16, fontWeight: "700", color: colors.textMuted, paddingHorizontal: 4 },
   list: { marginTop: 20, gap: 0 },
   count: { fontSize: 14, fontWeight: "700", color: colors.textMuted, marginBottom: 10 },
   reset: { fontSize: 14, fontWeight: "700", color: colors.primary, marginBottom: 10 },
+  moreError: { fontSize: 14, color: colors.error, textAlign: "center", marginBottom: 8 },
   cardRow: { flexDirection: "row", gap: 14 },
   cardBody: { flex: 1, gap: 4 },
   cardTitle: { flex: 1, fontSize: 17, fontWeight: "700", color: colors.text },
