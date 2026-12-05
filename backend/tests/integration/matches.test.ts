@@ -32,6 +32,7 @@ async function reserve(user = player, approved = true): Promise<Booking> {
 const create = (changes = {}, user = player, selected = booking) => request(app).post("/api/matches").set("Authorization", user.token)
   .send({ reservationId: selected.id, startsAt: selected.startsAtUtc, maxPlayers: 10, ageCategory: "SENIOR", ...changes });
 const join = (id: string, user = otherPlayer) => request(app).post(`/api/matches/${id}/participants`).set("Authorization", user.token);
+const cancel = (id: string, user = otherPlayer) => request(app).delete(`/api/matches/${id}/participants`).set("Authorization", user.token);
 const list = (user = player, query = "") => request(app).get(`/api/matches${query}`).set("Authorization", user.token);
 const eligible = (user = player, query = "") => request(app).get(`/api/matches/eligible-reservations${query}`).set("Authorization", user.token);
 const details = (id: string, user = player) => request(app).get(`/api/matches/${id}`).set("Authorization", user.token);
@@ -295,6 +296,46 @@ describe("înscrieri și limita locurilor", () => {
     await join(match.id, owner).expect(403);
     await join(match.id).send({ userId: player.id }).expect(400);
     expect(await prisma.matchParticipant.count()).toBe(0);
+  });
+
+  it("anulează înscrierea, eliberează locul și recalculează rank-ul mediu", async () => {
+    await prisma.user.update({ where: { id: player.id }, data: { rankPoints: 300 } });
+    await prisma.user.update({ where: { id: otherPlayer.id }, data: { rankPoints: 900 } });
+    const match = (await create({ maxPlayers: 2 }).expect(201)).body.match;
+    await join(match.id, player).expect(201);
+    await join(match.id, otherPlayer).expect(201);
+    expect((await details(match.id).expect(200)).body.match).toMatchObject({
+      participantCount: 2, availablePlaces: 0, isFull: true, averageRank: 600,
+    });
+
+    const response = await cancel(match.id, otherPlayer).expect(200);
+    expect(response.body.match).toMatchObject({
+      participantCount: 1, availablePlaces: 1, isFull: false, averageRank: 300,
+    });
+    expect((await participants(match.id).expect(200)).body.participants.map((p: { user: { id: string } }) => p.user.id))
+      .toEqual([player.id]);
+  });
+
+  it("refuză anularea dacă jucătorul nu este înscris sau meciul a început", async () => {
+    const match = (await create().expect(201)).body.match;
+    expect((await cancel(match.id, player).expect(409)).body.error.code).toBe("NOT_JOINED");
+
+    await join(match.id, otherPlayer).expect(201);
+    await prisma.match.update({ where: { id: match.id }, data: { startsAt: new Date(Date.now() - 1000) } });
+    expect((await cancel(match.id).expect(409)).body.error.code).toBe("MATCH_STARTED");
+    expect((await details(match.id).expect(200)).body.match.participantCount).toBe(1);
+  });
+
+  it("serializează anulările simultane ale aceleiași înscrieri", async () => {
+    const match = (await create().expect(201)).body.match;
+    await join(match.id).expect(201);
+
+    const responses = await Promise.all([cancel(match.id), cancel(match.id)]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(responses.find((response) => response.status === 409)?.body.error.code).toBe("NOT_JOINED");
+    expect((await details(match.id).expect(200)).body.match).toMatchObject({
+      participantCount: 0, availablePlaces: match.maxPlayers, isFull: false, averageRank: null,
+    });
   });
 });
 

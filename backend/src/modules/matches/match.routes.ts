@@ -11,7 +11,7 @@ import {
   matchResultSchema, type CreateMatchInput, type MatchResultInput,
 } from "./match.schemas";
 import {
-  correctResult, createMatch, getMatch, getParticipantDetails, joinMatch, listEligibleReservations, listEndedMatches, listMatches, listParticipants,
+  cancelMatchParticipation, correctResult, createMatch, getMatch, getParticipantDetails, joinMatch, listEligibleReservations, listEndedMatches, listMatches, listParticipants,
   submitResult,
 } from "./match.service";
 
@@ -50,6 +50,10 @@ matchRouter.get("/:id/participants/:userId", async (req, res) => {
 matchRouter.post("/:id/participants", requireRole("PLAYER"), requireCompleteProfile, validateBody(joinMatchSchema), async (req, res) => {
   const { id } = parseInput(matchIdSchema, req.params);
   res.status(201).json({ match: await joinMatch(getAuth(res).user.id, id) });
+});
+matchRouter.delete("/:id/participants", requireRole("PLAYER"), requireCompleteProfile, async (req, res) => {
+  const { id } = parseInput(matchIdSchema, req.params);
+  res.json({ match: await cancelMatchParticipation(getAuth(res).user.id, id) });
 });
 // US-14: introducerea rezultatului (creator sau participant) și corectarea lui (doar Administrator).
 matchRouter.post("/:id/result", requireRole("PLAYER"), requireCompleteProfile, validateBody(matchResultSchema), async (req, res) => {

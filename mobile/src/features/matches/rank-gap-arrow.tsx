@@ -28,8 +28,7 @@ function rankGapMessage(threshold: number, direction: "peste" | "sub") {
  * Săgeata, cu explicația într-un balon deasupra: apare la trecerea mouse-ului (web, tabletă cu cursor)
  * și la atingere pe telefon, unde nu există hover (o nouă atingere o ascunde).
  * Când mouse-ul pleacă, balonul se ascunde și dacă fusese deschis cu un clic; la părăsirea ecranului
- * (ex. apăsarea rândului jucătorului) se ascunde oricum, pentru că `onHoverOut` nu mai vine.
- * Apăsarea săgeții nu ajunge la rândul pe care stă, ca să nu deschidă detaliile jucătorului.
+ * se ascunde oricum, pentru că `onHoverOut` nu mai vine.
  */
 export function RankGapArrow({ gap, size = 20 }: { gap: RankGap; size?: number }) {
   const [hovered, setHovered] = useState(false);
@@ -52,10 +51,7 @@ export function RankGapArrow({ gap, size = 20 }: { gap: RankGap; size?: number }
         setHovered(false);
         setPressed(false);
       }}
-      onPress={(event) => {
-        event.stopPropagation();
-        setPressed((value) => !value);
-      }}
+      onPress={() => setPressed((value) => !value)}
       accessibilityRole="button"
       accessibilityLabel={message}
       hitSlop={8}

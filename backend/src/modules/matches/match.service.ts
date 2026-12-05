@@ -202,6 +202,33 @@ export async function joinMatch(userId: string, matchId: string) {
 }
 
 /**
+ * US-11: anulează înscrierea înainte de începerea meciului. Blocarea meciului serializează
+ * anularea cu înscrierile concurente, iar răspunsul conține locurile și rank-ul mediu actualizate.
+ */
+export async function cancelMatchParticipation(userId: string, matchId: string) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM matches WHERE id = ${matchId}::uuid FOR UPDATE`;
+    const match = await tx.match.findUnique({ where: { id: matchId }, select: { startsAt: true } });
+    if (!match) throw new AppError(404, "MATCH_NOT_FOUND", "Meciul nu există.");
+    if (match.startsAt <= new Date()) {
+      throw new AppError(409, "MATCH_STARTED", "Nu te mai poți retrage după ce meciul a început.");
+    }
+
+    const participant = await tx.matchParticipant.findUnique({
+      where: { matchId_userId: { matchId, userId } },
+      select: { userId: true },
+    });
+    if (!participant) {
+      throw new AppError(409, "NOT_JOINED", "Nu ești înscris la acest meci.");
+    }
+
+    await tx.matchParticipant.delete({ where: { matchId_userId: { matchId, userId } } });
+    const updated = await tx.match.findUniqueOrThrow({ where: { id: matchId }, select: matchFields });
+    return presentOne(updated, tx);
+  });
+}
+
+/**
  * US-14: meciurile încheiate (ora de final a trecut), cele mai recente primele. `mine` = meciurile create
  * de utilizator sau la care e înscris; `all` = toate, pentru corectările Administratorului (ruta verifică rolul).
  */
