@@ -3,7 +3,7 @@ import type { Page } from "@/features/fields/api";
 import type { RankStanding } from "@/features/profile/api";
 import type { DominantFoot, MatchAgeCategory, MatchOccupancy, PlayerPosition, Sector } from "@/lib/labels";
 
-// US-08: creare meci. US-09: lista meciurilor viitoare. US-10: înscriere. US-14: rezultatul meciului.
+// US-08: creare meci. US-09: lista meciurilor viitoare. US-10/US-11: înscriere și anulare. US-14: rezultatul.
 // US-13: rank-ul mediu al meciului și jucătorii mult peste sau sub medie.
 
 export interface MatchField {
@@ -141,6 +141,14 @@ export async function joinMatch(token: string, matchId: string): Promise<Match> 
     method: "POST",
     token,
     body: {},
+  });
+  return match;
+}
+
+export async function cancelMatchParticipation(token: string, matchId: string): Promise<Match> {
+  const { match } = await apiRequest<{ match: Match }>(`/api/matches/${matchId}/participants`, {
+    method: "DELETE",
+    token,
   });
   return match;
 }

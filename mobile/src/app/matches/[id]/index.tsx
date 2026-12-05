@@ -1,6 +1,6 @@
 import { Redirect, router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { ApiError } from "@/api/client";
 import { PrimaryButton, SecondaryButton } from "@/components/form";
 import {
@@ -20,15 +20,15 @@ import {
 } from "@/components/ui";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
-import { getMatch, joinMatch, listParticipants, type Match, type Participant } from "@/features/matches/api";
+import { cancelMatchParticipation, getMatch, joinMatch, listParticipants, type Match, type Participant } from "@/features/matches/api";
 import { RankGapArrow } from "@/features/matches/rank-gap-arrow";
 import { awaitsResult, resultAction, teamLabel } from "@/features/matches/result";
 import { dayOf, formatDateTime, formatDay, formatTime, relativeDay } from "@/lib/datetime";
 import { countLabel, matchCategoryLabel, sectorLabel } from "@/lib/labels";
 import { errorMessage, useResource } from "@/lib/use-resource";
-import { colors } from "@/theme";
+import { colors, radius, shadow } from "@/theme";
 
-// US-08/US-10: detaliile meciului, lista participanților și înscrierea. US-14: rezultatul.
+// US-08/US-10/US-11: detaliile meciului, lista participanților, înscrierea și anularea ei. US-14: rezultatul.
 // US-13: rank-ul mediu al meciului și săgețile pentru jucătorii mult peste sau sub medie
 // (punctele fiecăruia nu se afișează în listă; se văd apăsând pe jucător, în `players/[userId]`).
 export default function MatchScreen() {
@@ -36,6 +36,8 @@ export default function MatchScreen() {
   const session = useSession();
   const { requireProfile } = useProfileGate();
   const [joining, setJoining] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmingCancellation, setConfirmingCancellation] = useState(false);
   const [result, setResult] = useState<{ text: string; tone: "success" | "error"; needsProfile?: boolean } | null>(null);
 
   const data = useResource(async () => {
@@ -74,6 +76,24 @@ export default function MatchScreen() {
     }
   }
 
+  async function handleCancelParticipation() {
+    if (!session) return;
+    setCancelling(true);
+    setResult(null);
+    try {
+      await cancelMatchParticipation(session.token, id);
+      setConfirmingCancellation(false);
+      setResult({ text: "Ți-ai anulat înscrierea. Locul a fost eliberat.", tone: "success" });
+      await data.reload();
+    } catch (err) {
+      setConfirmingCancellation(false);
+      setResult({ text: errorMessage(err), tone: "error" });
+      await data.reload();
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   const openResult = () => router.push({ pathname: "/matches/[id]/result", params: { id } });
 
   // Acțiunea stă jos, fixată, ca să se vadă fără derulare.
@@ -99,7 +119,17 @@ export default function MatchScreen() {
     footer = <FooterStatus text="🏁 Meci finalizat" />;
   } else if (match && session.isPlayer) {
     footer = joined ? (
-      <FooterStatus text="✅ Ești înscris la acest meci" tone="success" />
+      started ? (
+        <FooterStatus text="✅ Ești înscris la acest meci" tone="success" />
+      ) : (
+        <SecondaryButton
+          label="Anulează înscrierea"
+          icon="↩️"
+          danger
+          onPress={() => requireProfile("anula înscrierea la meci", () => setConfirmingCancellation(true))}
+          style={styles.footerButton}
+        />
+      )
     ) : started ? (
       <FooterStatus text="Meciul a început; nu mai e posibilă înscrierea." />
     ) : match.isFull ? (
@@ -112,6 +142,34 @@ export default function MatchScreen() {
   return (
     <Screen onRefresh={data.reload} refreshing={false} footer={footer}>
       <Stack.Screen options={{ title: "Meci" }} />
+      <Modal
+        visible={confirmingCancellation}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!cancelling) setConfirmingCancellation(false);
+        }}
+      >
+        <View style={styles.cancelBackdrop}>
+          <View style={styles.cancelCard} accessibilityRole="alert">
+            <Text style={styles.cancelTitle}>Anulezi înscrierea?</Text>
+            <Text style={styles.cancelMessage}>Locul tău va fi eliberat imediat pentru alt jucător.</Text>
+            <PrimaryButton
+              label="Păstrează înscrierea"
+              onPress={() => setConfirmingCancellation(false)}
+              disabled={cancelling}
+              style={styles.cancelButton}
+            />
+            <SecondaryButton
+              label="Da, anulează înscrierea"
+              onPress={handleCancelParticipation}
+              loading={cancelling}
+              danger
+              style={styles.cancelButton}
+            />
+          </View>
+        </View>
+      </Modal>
       <Notice message={warning ?? null} tone="warning" />
       {data.loading && !data.data ? (
         <LoadingState />
@@ -254,22 +312,24 @@ function ParticipantList({
             return (
               <View key={p.user.id}>
                 {i > 0 && <Divider />}
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push({ pathname: "/matches/[id]/players/[userId]", params: { id: matchId, userId: p.user.id } })}
-                  style={({ pressed }) => [styles.participant, pressed && styles.participantPressed]}
-                >
-                  <Avatar name={p.user.name} size={36} highlighted={me} />
-                  <View style={styles.participantInfo}>
-                    <Text style={styles.participantName} numberOfLines={1}>
-                      {p.user.name ?? "Jucător fără nume"}
-                    </Text>
-                    {p.user.id === creatorId && <Text style={styles.participantRole}>Organizator</Text>}
-                  </View>
+                <View style={styles.participant}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push({ pathname: "/matches/[id]/players/[userId]", params: { id: matchId, userId: p.user.id } })}
+                    style={({ pressed }) => [styles.participantMain, pressed && styles.participantPressed]}
+                  >
+                    <Avatar name={p.user.name} size={36} highlighted={me} />
+                    <View style={styles.participantInfo}>
+                      <Text style={styles.participantName} numberOfLines={1}>
+                        {p.user.name ?? "Jucător fără nume"}
+                      </Text>
+                      {p.user.id === creatorId && <Text style={styles.participantRole}>Organizator</Text>}
+                    </View>
+                  </Pressable>
                   {p.rankGap && <RankGapArrow gap={p.rankGap} />}
                   {me && <Badge label="Tu" tone="success" />}
                   <Text style={styles.chevron}>›</Text>
-                </Pressable>
+                </View>
               </View>
             );
           })}
@@ -299,6 +359,7 @@ const styles = StyleSheet.create({
   score: { fontSize: 34, fontWeight: "800", color: colors.primaryPressed },
   resultMeta: { fontSize: 13, color: colors.textMuted, textAlign: "center", marginTop: 2 },
   participant: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 4 },
+  participantMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
   participantPressed: { opacity: 0.6 },
   chevron: { fontSize: 24, color: colors.disabled, marginLeft: 2, marginTop: -2 },
   participantInfo: { flex: 1 },
@@ -307,4 +368,22 @@ const styles = StyleSheet.create({
   status: { minHeight: 54, justifyContent: "center", alignItems: "center", marginTop: 8 },
   statusText: { fontSize: 15, fontWeight: "700", color: colors.textMuted, textAlign: "center" },
   footerButton: { marginTop: 8 },
+  cancelBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(17,24,39,0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  cancelCard: {
+    width: "100%",
+    maxWidth: 400,
+    backgroundColor: colors.background,
+    borderRadius: radius.lg,
+    padding: 24,
+    ...shadow,
+  },
+  cancelTitle: { fontSize: 20, fontWeight: "800", color: colors.text, textAlign: "center" },
+  cancelMessage: { fontSize: 15, color: colors.textMuted, textAlign: "center", marginTop: 10, lineHeight: 21 },
+  cancelButton: { alignSelf: "stretch" },
 });
