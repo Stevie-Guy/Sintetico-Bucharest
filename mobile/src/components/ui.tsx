@@ -8,6 +8,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type TextInputProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -24,6 +26,8 @@ export function Screen({
   onRefresh,
   refreshing = false,
   footer,
+  onScroll,
+  scrollEventThrottle,
 }: {
   children: ReactNode;
   /** Dacă e dat, lista se poate reîncărca trăgând în jos. */
@@ -31,12 +35,16 @@ export function Screen({
   refreshing?: boolean;
   /** Acțiunea principală a ecranului, fixată jos, mereu la îndemână. */
   footer?: ReactNode;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  scrollEventThrottle?: number;
 }) {
   return (
     <SafeAreaView style={styles.safe} edges={["bottom"]}>
       <ScrollView
         contentContainerStyle={formStyles.content}
         keyboardShouldPersistTaps="handled"
+        onScroll={onScroll}
+        scrollEventThrottle={scrollEventThrottle}
         refreshControl={
           onRefresh ? (
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />

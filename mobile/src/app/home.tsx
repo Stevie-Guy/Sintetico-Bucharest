@@ -19,6 +19,7 @@ interface MenuItem {
 }
 
 const playerMenu: MenuItem[] = [
+  { icon: "🏆", title: "Clasament", description: "Compară punctele jucătorilor", href: "/leaderboard" },
   { icon: "⚽", title: "Meciuri", description: "Găsește un meci și înscrie-te", href: "/matches" },
   { icon: "➕", title: "Creează meci", description: "Pe o rezervare aprobată", href: "/matches/new", feature: "crea un meci" },
   { icon: "🏟️", title: "Terenuri", description: "Rezervă un interval liber", href: "/fields" },
