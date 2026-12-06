@@ -4,6 +4,7 @@ Jurnalul schimbărilor și deciziilor din proiectul Sintetico. Fiecare rând spu
 
 | Data | Schimbare |
 |---|---|
+| 2026-12-06 | US-17: leaderboard-ul are lista globală și filtrul de categorie de vârstă; filtrul de sector este exclus din prima versiune deoarece sectorul există pentru terenuri, nu pentru jucători. Lista este paginată server-side, poziția din lista curentă este consecutivă și departajată alfabetic după nume (apoi ID), iar poziția globală rămâne vizibilă când se filtrează categoria. Poziția din profil păstrează comportamentul existent: punctajele egale împart locul. |
 | 2026-12-05 | În lista participanților, zona care deschide detaliile și săgeata de rank sunt controale separate, surori în UI, nu butoane imbricate. Astfel web-ul evită markup-ul HTML invalid și avertismentele de hidratare, iar săgeata își păstrează tooltip-ul interactiv. |
 | 2026-12-05 | US-11: jucătorul își poate anula înscrierea doar înainte de începerea meciului și numai dacă este înscris. Aplicația cere confirmarea înainte de trimitere; API-ul blochează meciul în tranzacție, elimină participantul și răspunde cu locurile și rank-ul mediu recalculate. |
 | 2026-11-30 | Balonul săgeților de rank din lobby nu mai rămâne deschis singur. Pe web se închide când pleacă mouse-ul, chiar dacă a fost deschis cu un clic, și se închide și la părăsirea ecranului. Apăsarea săgeții nu mai deschide detaliile jucătorului de pe rândul respectiv. Pe telefon, atingerea îl arată și o nouă atingere îl ascunde, ca înainte. |

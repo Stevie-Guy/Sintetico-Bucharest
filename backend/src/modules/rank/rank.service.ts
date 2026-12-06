@@ -2,6 +2,7 @@ import { Prisma } from "../../generated/prisma/client";
 import type { UserRole } from "../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
 import { matchAverage, matchRankChanges, rankGap, type RankGap } from "./rank-formula";
+import type { LeaderboardAgeCategory, LeaderboardQuery } from "./rank.schemas";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -20,6 +21,72 @@ export async function getRankStanding(user: { role: UserRole; rankPoints: number
   if (!RANKED_ROLES.includes(user.role)) return { points: user.rankPoints, position: null };
   const higher = await db.user.count({ where: { role: { in: RANKED_ROLES }, rankPoints: { gt: user.rankPoints } } });
   return { points: user.rankPoints, position: higher + 1 };
+}
+
+function ageRange(category: LeaderboardAgeCategory): { min: number; max: number | null } {
+  switch (category) {
+    case "U12": return { min: 0, max: 12 };
+    case "U15": return { min: 12, max: 15 };
+    case "U18": return { min: 15, max: 18 };
+    case "SENIOR": return { min: 18, max: 35 };
+    case "VETERANS_35_PLUS": return { min: 35, max: null };
+  }
+}
+
+type LeaderboardRow = {
+  id: string;
+  name: string | null;
+  points: number;
+  position: number;
+  globalPosition: number;
+};
+
+/**
+ * US-17: listă paginată în baza de date. Pozițiile din listă sunt consecutive și departajate alfabetic;
+ * poziția globală rămâne independentă de filtrul de vârstă. Administratorii de teren nu joacă.
+ */
+export async function listLeaderboard({ page, pageSize, ageCategory }: LeaderboardQuery) {
+  const range = ageCategory ? ageRange(ageCategory) : null;
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const maxAgeCondition = range?.max === null || range === null
+    ? Prisma.empty
+    : Prisma.sql`AND EXTRACT(YEAR FROM age(${todayUtc}::date, date_of_birth)) < ${range.max}`;
+  const ageCondition = range
+    ? Prisma.sql`WHERE date_of_birth IS NOT NULL
+      AND EXTRACT(YEAR FROM age(${todayUtc}::date, date_of_birth)) >= ${range.min}
+      ${maxAgeCondition}`
+    : Prisma.empty;
+
+  const rows = await prisma.$queryRaw<LeaderboardRow[]>`
+    WITH ranked_players AS (
+      SELECT id, name, rank_points AS points, date_of_birth,
+        ROW_NUMBER() OVER (
+          ORDER BY rank_points DESC, lower(COALESCE(name, '')) ASC, id ASC
+        )::int AS "globalPosition"
+      FROM users
+      WHERE role IN ('PLAYER'::"UserRole", 'CHAMPIONSHIP_ORGANIZER'::"UserRole", 'ADMIN'::"UserRole")
+    ),
+    filtered_players AS (
+      SELECT id, name, points, "globalPosition",
+        ROW_NUMBER() OVER (
+          ORDER BY points DESC, lower(COALESCE(name, '')) ASC, id ASC
+        )::int AS position
+      FROM ranked_players
+      ${ageCondition}
+    )
+    SELECT id, name, points, position, "globalPosition"
+    FROM filtered_players
+    ORDER BY points DESC, lower(COALESCE(name, '')) ASC, id ASC
+    LIMIT ${pageSize + 1} OFFSET ${(page - 1) * pageSize}
+  `;
+
+  return {
+    players: rows.slice(0, pageSize),
+    page,
+    pageSize,
+    hasMore: rows.length > pageSize,
+  };
 }
 
 /**

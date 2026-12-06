@@ -7,6 +7,7 @@ import { cors } from "./middleware/cors";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import { authRouter } from "./modules/auth/auth.routes";
 import { profileRouter } from "./modules/profile/profile.routes";
+import { rankRouter } from "./modules/rank/rank.routes";
 import terenRoutes from './modules/teren/teren.routes';
 /** Construiește aplicația Express fără să pornească serverul (folosit și de testele Supertest). */
 export function createApp() {
@@ -22,6 +23,7 @@ export function createApp() {
 
   app.use("/api/auth", authRouter);
   app.use("/api/profile", profileRouter);
+  app.use("/api/rankings", rankRouter);
   app.use("/api/terenuri", terenRoutes);
   app.use("/api/reservations", reservationRouter);
   app.use("/api/notifications", notificationRouter);

@@ -30,7 +30,7 @@ backend/
     errors/             AppError: erori cu mesaj pentru utilizator
     middleware/         CORS, autentificare (requireAuth), roluri (requireRole), profil complet (requireCompleteProfile), validarea corpului cererii (Zod), tratarea erorilor
     modules/<domeniu>/  câte un folder pe domeniu: rute, scheme Zod, servicii
-    modules/rank/       formula rank-ului (`rank-formula.ts`, fără bază de date, cu teste unitare) și aplicarea ei în tranzacția rezultatului (`rank.service.ts`)
+    modules/rank/       formula rank-ului (`rank-formula.ts`, fără bază de date, cu teste unitare), aplicarea ei în tranzacția rezultatului și leaderboard-ul paginat (`rank.service.ts`, `rank.routes.ts`, `rank.schemas.ts`)
     scripts/            comenzi rulate manual cu `npm run` (ex. create-admin, db:seed pentru datele demo), excluse din coverage
     generated/prisma/   clientul Prisma generat (nu se urcă pe GitHub)
   tests/
