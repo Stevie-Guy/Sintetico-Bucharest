@@ -8,7 +8,7 @@ export const matchIdSchema = z.object({ id: z.uuid() });
 /** Un participant anume al unui meci (`/api/matches/:id/participants/:userId`). */
 export const matchParticipantParamsSchema = z.object({ id: z.uuid(), userId: z.uuid() });
 export const joinMatchSchema = z.strictObject({}).default({});
-export const matchAgeCategorySchema = z.enum(["U12", "U15", "U18", "SENIOR", "VETERANS_35_PLUS"]);
+export const matchAgeCategorySchema = z.enum(["UNDER_12", "AGE_12_15", "AGE_15_18", "AGE_18_21", "SENIOR", "VETERANS_35_PLUS"]);
 export const createMatchSchema = z.strictObject({
   reservationId: z.uuid(),
   // Offset explicit, ca ora să nu depindă de fusul orar al clientului/serverului.

@@ -62,9 +62,8 @@ describe("profil incomplet (nume și telefon obligatorii)", () => {
       .send({ nume: "Teren nou", adresa: "Str. Test 1, București", sector: "SECTOR_1", numarJucatori: 10 }));
     expectIncomplete(await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }));
     expectIncomplete(await request(app).delete(path("operating-hours")).set("Authorization", owner.token));
-    expectIncomplete(await request(app).post(path("availability")).set("Authorization", owner.token).send({ date, startsAt: "12:00", endsAt: "13:00" }));
-    expectIncomplete(await request(app).put(path(`availability/${randomUUID()}`)).set("Authorization", owner.token).send({ date, startsAt: "12:00", endsAt: "13:00" }));
-    expectIncomplete(await request(app).delete(path(`availability/${randomUUID()}`)).set("Authorization", owner.token));
+    expectIncomplete(await request(app).post(path("blocks")).set("Authorization", owner.token).send({ date, startsAt: "12:00", endsAt: "13:00" }));
+    expectIncomplete(await request(app).delete(path(`blocks/${randomUUID()}`)).set("Authorization", owner.token));
     expectIncomplete(await request(app).patch(path(`reservations/${randomUUID()}`)).set("Authorization", owner.token).send({ status: "APPROVED" }));
 
     // Citirile rămân permise.
@@ -79,14 +78,11 @@ describe("profil incomplet (nume și telefon obligatorii)", () => {
     fieldId = (await prisma.teren.create({ data: { adminId: owner.id, nume: "Teren", adresa: "București", sector: "SECTOR_1", numarJucatori: 10 } })).id;
     const path = (suffix: string) => `/api/terenuri/${fieldId}/${suffix}`;
     await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }).expect(200);
-    const slot = (await request(app).post(path("availability")).set("Authorization", owner.token).send({ date, startsAt: "12:00", endsAt: "13:00" }).expect(201)).body.interval;
-    const other = (await request(app).post(path("availability")).set("Authorization", owner.token).send({ date, startsAt: "14:00", endsAt: "15:00" }).expect(201)).body.interval;
-
     expectIncomplete(await request(app).post(path("reservations")).set("Authorization", player.token)
-      .send({ availabilityId: slot.id, expectedVersion: slot.version }));
+      .send({ date, startsAt: "12:00", durationMinutes: 60 }));
 
     const reservation = (await request(app).post(path("reservations")).set("Authorization", creator.token)
-      .send({ availabilityId: other.id, expectedVersion: other.version }).expect(201)).body.reservation;
+      .send({ date, startsAt: "14:00", durationMinutes: 60 }).expect(201)).body.reservation;
     await request(app).patch(path(`reservations/${reservation.id}`)).set("Authorization", owner.token).send({ status: "APPROVED" }).expect(200);
     const match = (await request(app).post("/api/matches").set("Authorization", creator.token)
       .send({ reservationId: reservation.id, startsAt: reservation.startsAtUtc, maxPlayers: 10, ageCategory: "SENIOR" }).expect(201)).body.match;
@@ -97,7 +93,7 @@ describe("profil incomplet (nume și telefon obligatorii)", () => {
 
     await request(app).get("/api/matches").set("Authorization", player.token).expect(200);
     await request(app).get(`/api/matches/${match.id}`).set("Authorization", player.token).expect(200);
-    await request(app).get(path(`availability?date=${date}`)).set("Authorization", player.token).expect(200);
+    await request(app).get(path(`availability?date=${date}&duration=60`)).set("Authorization", player.token).expect(200);
     await request(app).get("/api/reservations").set("Authorization", player.token).expect(200);
     await request(app).get("/api/notifications").set("Authorization", player.token).expect(200);
     expect((await request(app).get(`/api/matches/${match.id}/participants`).set("Authorization", player.token).expect(200))

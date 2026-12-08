@@ -100,7 +100,7 @@ model Teren {
   createdAt             DateTime             @default(now()) @map("created_at")
   updatedAt             DateTime             @updatedAt @map("updated_at")
   operatingHours        FieldOperatingHours?
-  availabilityIntervals FieldAvailability[]
+  blocks                FieldBlock[]
   reservations          Reservation[]
 
   @@index([adminId])
@@ -119,20 +119,19 @@ model FieldOperatingHours {
   @@map("field_operating_hours")
 }
 
-model FieldAvailability {
-  version      Int           @default(1)
-  id           String        @id @default(uuid()) @db.Uuid
-  fieldId      String        @map("field_id") @db.Uuid
-  field        Teren         @relation(fields: [fieldId], references: [id], onDelete: Cascade)
-  date         DateTime      @db.Date
-  startsAt     Int           @map("starts_at")
-  endsAt       Int           @map("ends_at")
-  createdAt    DateTime      @default(now()) @map("created_at")
-  updatedAt    DateTime      @updatedAt @map("updated_at")
-  reservations Reservation[]
+// US-06: intervalele indisponibile marcate de administratorul terenului (ex. mentenanță).
+// Intervalele libere nu se salvează: se calculează din program, blocări și rezervările active.
+model FieldBlock {
+  id        String   @id @default(uuid()) @db.Uuid
+  fieldId   String   @map("field_id") @db.Uuid
+  field     Teren    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  startsAt  Int      @map("starts_at")
+  endsAt    Int      @map("ends_at")
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@index([fieldId, date, startsAt])
-  @@map("field_availability")
+  @@map("field_blocks")
 }
 
 enum ReservationStatus {
@@ -153,9 +152,6 @@ model Reservation {
   field          Teren              @relation(fields: [fieldId], references: [id], onDelete: Cascade)
   playerId       String             @map("player_id") @db.Uuid
   player         User               @relation(fields: [playerId], references: [id], onDelete: Cascade)
-  availabilityId String?            @map("availability_id") @db.Uuid
-  availability   FieldAvailability? @relation(fields: [availabilityId], references: [id], onDelete: SetNull)
-  // Copie a intervalului la rezervare: istoricul nu se schimbă odată cu disponibilitatea.
   date           DateTime           @db.Date
   startsAt       Int                @map("starts_at")
   endsAt         Int                @map("ends_at")
@@ -169,7 +165,6 @@ model Reservation {
 
   @@index([fieldId, status, date])
   @@index([playerId, createdAt, id])
-  @@index([availabilityId])
   @@map("reservations")
 }
 
@@ -190,9 +185,10 @@ model Notification {
 }
 
 enum MatchAgeCategory {
-  U12
-  U15
-  U18
+  UNDER_12
+  AGE_12_15
+  AGE_15_18
+  AGE_18_21
   SENIOR
   VETERANS_35_PLUS
 }

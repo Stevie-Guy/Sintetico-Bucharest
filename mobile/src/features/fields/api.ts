@@ -1,7 +1,7 @@
 import { apiRequest } from "@/api/client";
 import type { Sector } from "@/lib/labels";
 
-// US-05: terenuri. US-06: programul și intervalele disponibile.
+// US-05: terenuri. US-06: programul și intervalele indisponibile. US-07: intervalele libere, calculate de server.
 
 export interface Field {
   id: string;
@@ -31,16 +31,28 @@ export interface OperatingHours {
   closesAt: string;
 }
 
-export interface AvailabilityInterval {
+/** Duratele în care se poate rezerva un teren, în minute. */
+export const RESERVATION_DURATIONS = [60, 90, 120, 180] as const;
+export type ReservationDuration = (typeof RESERVATION_DURATIONS)[number];
+
+/** Un interval liber: începe la `startsAt` și durează cât s-a cerut. Nu se salvează pe server. */
+export interface FreeSlot {
+  date: string;
+  startsAt: string;
+  endsAt: string;
+  durationMinutes: ReservationDuration;
+}
+
+/** Interval indisponibil, marcat de administratorul terenului (ex. mentenanță). */
+export interface FieldBlock {
   id: string;
-  version: number;
   fieldId: string;
   date: string;
   startsAt: string;
   endsAt: string;
 }
 
-export interface AvailabilityInput {
+export interface BlockInput {
   date: string;
   startsAt: string;
   endsAt: string;
@@ -99,24 +111,29 @@ export async function setOperatingHours(token: string, fieldId: string, input: {
   return operatingHours;
 }
 
-/** Intervalele libere (nerezervate, încă neîncepute) dintr-o zi. */
-export async function listAvailability(token: string, fieldId: string, date: string) {
-  const { intervals } = await apiRequest<{ intervals: AvailabilityInterval[] }>(
-    `/api/terenuri/${fieldId}/availability?date=${date}`,
+/** Orele de început libere dintr-o zi pentru durata aleasă (din 15 în 15 minute, încă neîncepute). */
+export async function listAvailability(token: string, fieldId: string, date: string, duration: ReservationDuration) {
+  const { slots } = await apiRequest<{ slots: FreeSlot[] }>(
+    `/api/terenuri/${fieldId}/availability?date=${date}&duration=${duration}`,
     { token },
   );
-  return intervals;
+  return slots;
 }
 
-export async function addAvailability(token: string, fieldId: string, input: AvailabilityInput) {
-  const { interval } = await apiRequest<{ interval: AvailabilityInterval }>(`/api/terenuri/${fieldId}/availability`, {
+export async function listBlocks(token: string, fieldId: string, date: string) {
+  const { blocks } = await apiRequest<{ blocks: FieldBlock[] }>(`/api/terenuri/${fieldId}/blocks?date=${date}`, { token });
+  return blocks;
+}
+
+export async function addBlock(token: string, fieldId: string, input: BlockInput) {
+  const { block } = await apiRequest<{ block: FieldBlock }>(`/api/terenuri/${fieldId}/blocks`, {
     method: "POST",
     token,
     body: input,
   });
-  return interval;
+  return block;
 }
 
-export function deleteAvailability(token: string, fieldId: string, intervalId: string) {
-  return apiRequest<void>(`/api/terenuri/${fieldId}/availability/${intervalId}`, { method: "DELETE", token });
+export function deleteBlock(token: string, fieldId: string, blockId: string) {
+  return apiRequest<void>(`/api/terenuri/${fieldId}/blocks/${blockId}`, { method: "DELETE", token });
 }

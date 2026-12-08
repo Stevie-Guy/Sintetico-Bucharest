@@ -30,6 +30,7 @@ backend/
     errors/             AppError: erori cu mesaj pentru utilizator
     middleware/         CORS, autentificare (requireAuth), roluri (requireRole), profil complet (requireCompleteProfile), validarea corpului cererii (Zod), tratarea erorilor
     modules/<domeniu>/  câte un folder pe domeniu: rute, scheme Zod, servicii
+    modules/teren/      terenuri, program și intervale indisponibile; `free-slots.ts` calculează intervalele libere (fără bază de date, cu teste unitare)
     modules/rank/       formula rank-ului (`rank-formula.ts`, fără bază de date, cu teste unitare), aplicarea ei în tranzacția rezultatului și leaderboard-ul paginat (`rank.service.ts`, `rank.routes.ts`, `rank.schemas.ts`)
     scripts/            comenzi rulate manual cu `npm run` (ex. create-admin, db:seed pentru datele demo), excluse din coverage
     generated/prisma/   clientul Prisma generat (nu se urcă pe GitHub)
@@ -78,4 +79,5 @@ Convenții pentru interfața mobilă: ecranele se compun din componentele din `c
 - Listele se paginează cu `?page=&pageSize=` (implicit 1 și 20, maxim 100; `paginationShape` din `modules/reservations/reservation.schemas.ts`) și răspund cu `{ <entități>, page, pageSize, hasMore }`.
 - Filtrele unei liste se trimit ca parametri de query, validați cu Zod (`parseInput`), și se aplică în baza de date, nu în aplicație, ca lista să rămână paginată. Când un filtru nu se poate exprima în Prisma (ex. comparații între coloane și numărări), pagina de id-uri se alege cu `$queryRaw` și `Prisma.sql` (valorile ca parametri, niciodată concatenate), iar entitățile se citesc apoi cu Prisma (exemplu: `listMatches` din `modules/matches/match.service.ts`).
 - Când o tranzacție blochează mai multe rânduri din același tabel (ex. conturile participanților, la aplicarea rank-ului), le blochează cu `SELECT … FOR UPDATE` în ordinea id-ului, ca două tranzacții cu rânduri comune să nu se blocheze reciproc.
+- Regulile pe care Prisma nu le poate exprima (indexuri unice parțiale, constrângeri `CHECK` și `EXCLUDE`) se scriu în SQL, în migrații, cu un comentariu. Exemplu: `reservations_no_active_overlap` folosește extensia PostgreSQL `btree_gist` (inclusă în imaginea `postgres`, creată de migrație) ca două rezervări active să nu se suprapună pe același teren. Serviciile verifică aceeași regulă înainte, sub blocarea terenului, ca să dea un mesaj clar; constrângerea e plasa de siguranță.
 - Erorile au mereu forma `{ "error": { "code", "message", "fields"? } }`: `code` în engleză pentru cod, `message` în română pentru utilizator, `fields` cu erorile pe fiecare câmp.

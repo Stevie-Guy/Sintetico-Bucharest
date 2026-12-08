@@ -21,15 +21,16 @@ describe("ora meciului", () => {
 
 describe("categoria participantului", () => {
   it.each<[string, MatchAgeCategory]>([
-    ["2014-11-18", "U12"], ["2014-11-17", "U15"], ["2011-11-18", "U15"],
-    ["2011-11-17", "U18"], ["2008-11-18", "U18"], ["2008-11-17", "SENIOR"],
+    ["2014-11-18", "UNDER_12"], ["2014-11-17", "AGE_12_15"], ["2011-11-18", "AGE_12_15"],
+    ["2011-11-17", "AGE_15_18"], ["2008-11-18", "AGE_15_18"], ["2008-11-17", "AGE_18_21"],
+    ["2005-11-18", "AGE_18_21"], ["2005-11-17", "SENIOR"],
     ["1991-11-18", "SENIOR"], ["1991-11-17", "VETERANS_35_PLUS"],
   ])("recalculează pragul din data nașterii %s", (dob, category) => {
     expect(() => requireMatchingAge(new Date(dob), category, now)).not.toThrow();
   });
   it("cere data nașterii și categoria potrivită", () => {
     expect(() => requireMatchingAge(null, "SENIOR", now)).toThrow(expect.objectContaining({ code: "DATE_OF_BIRTH_REQUIRED" }));
-    expect(() => requireMatchingAge(new Date("2000-01-01"), "U18", now)).toThrow(expect.objectContaining({ code: "AGE_CATEGORY_MISMATCH" }));
+    expect(() => requireMatchingAge(new Date("2000-01-01"), "AGE_15_18", now)).toThrow(expect.objectContaining({ code: "AGE_CATEGORY_MISMATCH" }));
   });
 });
 

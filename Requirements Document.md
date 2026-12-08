@@ -27,7 +27,7 @@ Sintetico permite crearea și alăturarea la meciuri pe categorii de vârstă, o
 | ID   | Cerință                                                                                                                                                                     |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CF1  | Utilizatorul își poate crea cont, se poate autentifica și își poate edita profilul (nume, dată de naștere, poziție preferată, picior dominant).                      |
-| CF2  | Categoria de vârstă a utilizatorului se determină automat din data nașterii (ex. U12, U15, U18, Seniori, Veterani 35+).                                                   |
+| CF2  | Categoria de vârstă a utilizatorului se determină automat din data nașterii (Sub 12, 12-15, 15-18, 18-21, Seniori, Veterani 35+).                                                   |
 | CF3  | Utilizatorul poate crea un meci (dată, oră, locație, număr de jucători, categorie de vârstă).                                                                          |
 | CF4  | Utilizatorul poate căuta și filtra meciuri după categorie de vârstă, dată, locație și interval de rank.                                                               |
 | CF5  | Utilizatorul se poate înscrie la un meci și își poate retrage înscrierea. Înscrierea este permisă doar dacă îndeplinește categoria meciului și mai există locuri. |
@@ -164,7 +164,7 @@ Ca **jucător**, vreau să-mi editez profilul (nume, dată de naștere, poziție
 **US-04: Categorie de vârstă automată**
 Ca **jucător**, vreau să fiu încadrat automat într-o categorie de vârstă, ca să joc doar cu persoane din categoria mea.
 
-- Categoria (U12, U15, U18, Seniori, Veterani 35+) se calculează din data nașterii.
+- Categoria (Sub 12, 12-15, 15-18, 18-21, Seniori, Veterani 35+) se calculează din data nașterii.
 - Categoria se actualizează când se schimbă data nașterii sau trece pragul de vârstă.
 - Categoria este vizibilă în profil și nu se poate edita direct.
 

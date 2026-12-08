@@ -25,10 +25,11 @@ export async function getRankStanding(user: { role: UserRole; rankPoints: number
 
 function ageRange(category: LeaderboardAgeCategory): { min: number; max: number | null } {
   switch (category) {
-    case "U12": return { min: 0, max: 12 };
-    case "U15": return { min: 12, max: 15 };
-    case "U18": return { min: 15, max: 18 };
-    case "SENIOR": return { min: 18, max: 35 };
+    case "UNDER_12": return { min: 0, max: 12 };
+    case "AGE_12_15": return { min: 12, max: 15 };
+    case "AGE_15_18": return { min: 15, max: 18 };
+    case "AGE_18_21": return { min: 18, max: 21 };
+    case "SENIOR": return { min: 21, max: 35 };
     case "VETERANS_35_PLUS": return { min: 35, max: null };
   }
 }

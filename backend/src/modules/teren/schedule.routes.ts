@@ -6,11 +6,11 @@ import { requireCompleteProfile } from "../../middleware/require-complete-profil
 import { requireRole } from "../../middleware/require-role";
 import { validateBody } from "../../middleware/validate-body";
 import {
-  availabilityQuerySchema, availabilitySchema, fieldParamsSchema, intervalParamsSchema, operatingHoursSchema,
-  type AvailabilityInput, type OperatingHoursInput,
+  availabilityQuerySchema, blockParamsSchema, blockSchema, blocksQuerySchema, fieldParamsSchema, operatingHoursSchema,
+  type BlockInput, type OperatingHoursInput,
 } from "./schedule.schemas";
 import {
-  deleteAvailability, deleteOperatingHours, getOperatingHours, listAvailability, saveAvailability, setOperatingHours,
+  createBlock, deleteBlock, deleteOperatingHours, getOperatingHours, listAvailability, listBlocks, setOperatingHours,
 } from "./schedule.service";
 
 function parseInput<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
@@ -39,24 +39,27 @@ scheduleRouter.delete("/:id/operating-hours", requireRole("FIELD_ADMIN"), requir
   res.status(204).end();
 });
 
+// US-07: orele de început libere dintr-o zi, pentru durata aleasă (60, 90, 120 sau 180 de minute).
 scheduleRouter.get("/:id/availability", async (req, res) => {
   const { id } = parseInput(fieldParamsSchema, req.params);
-  const { date } = parseInput(availabilityQuerySchema, req.query);
-  res.json({ intervals: await listAvailability(id, date) });
+  const { date, duration } = parseInput(availabilityQuerySchema, req.query);
+  res.json({ slots: await listAvailability(id, date, duration) });
 });
 
-scheduleRouter.post("/:id/availability", requireRole("FIELD_ADMIN"), requireCompleteProfile, validateBody(availabilitySchema), async (req, res) => {
+// US-06: intervalele indisponibile, marcate de administratorul terenului.
+scheduleRouter.get("/:id/blocks", async (req, res) => {
   const { id } = parseInput(fieldParamsSchema, req.params);
-  res.status(201).json({ interval: await saveAvailability(id, getAuth(res).user.id, req.body as AvailabilityInput) });
+  const { date } = parseInput(blocksQuerySchema, req.query);
+  res.json({ blocks: await listBlocks(id, date) });
 });
 
-scheduleRouter.put("/:id/availability/:intervalId", requireRole("FIELD_ADMIN"), requireCompleteProfile, validateBody(availabilitySchema), async (req, res) => {
-  const { id, intervalId } = parseInput(intervalParamsSchema, req.params);
-  res.json({ interval: await saveAvailability(id, getAuth(res).user.id, req.body as AvailabilityInput, intervalId) });
+scheduleRouter.post("/:id/blocks", requireRole("FIELD_ADMIN"), requireCompleteProfile, validateBody(blockSchema), async (req, res) => {
+  const { id } = parseInput(fieldParamsSchema, req.params);
+  res.status(201).json({ block: await createBlock(id, getAuth(res).user.id, req.body as BlockInput) });
 });
 
-scheduleRouter.delete("/:id/availability/:intervalId", requireRole("FIELD_ADMIN"), requireCompleteProfile, async (req, res) => {
-  const { id, intervalId } = parseInput(intervalParamsSchema, req.params);
-  await deleteAvailability(id, getAuth(res).user.id, intervalId);
+scheduleRouter.delete("/:id/blocks/:blockId", requireRole("FIELD_ADMIN"), requireCompleteProfile, async (req, res) => {
+  const { id, blockId } = parseInput(blockParamsSchema, req.params);
+  await deleteBlock(id, getAuth(res).user.id, blockId);
   res.status(204).end();
 });
