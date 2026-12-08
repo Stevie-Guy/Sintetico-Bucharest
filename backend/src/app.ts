@@ -8,6 +8,7 @@ import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import { authRouter } from "./modules/auth/auth.routes";
 import { profileRouter } from "./modules/profile/profile.routes";
 import { rankRouter } from "./modules/rank/rank.routes";
+import { championshipRouter } from "./modules/championships/championship.routes";
 import terenRoutes from './modules/teren/teren.routes';
 /** Construiește aplicația Express fără să pornească serverul (folosit și de testele Supertest). */
 export function createApp() {
@@ -28,7 +29,7 @@ export function createApp() {
   app.use("/api/reservations", reservationRouter);
   app.use("/api/notifications", notificationRouter);
   app.use("/api/matches", matchRouter);
-
+  app.use("/api/championships", championshipRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 
