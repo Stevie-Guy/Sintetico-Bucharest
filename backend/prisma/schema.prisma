@@ -259,7 +259,8 @@ model MatchParticipant {
 model Championship {
   id              String           @id @default(uuid()) @db.Uuid
   name            String           @db.VarChar(128)
-  ageCategory     MatchAgeCategory @map("age_category")
+  // Categoriile de vârstă care se pot înscrie (cel puțin una, validat în API).
+  ageCategories   MatchAgeCategory[] @map("age_categories")
   startDate       DateTime         @map("start_date") @db.Date
   endDate         DateTime         @map("end_date") @db.Date
   maxParticipants Int              @map("max_participants")

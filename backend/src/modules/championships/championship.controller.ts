@@ -1,93 +1,68 @@
 import { Request, Response } from "express";
-import { MatchAgeCategory, UserRole } from "../../generated/prisma/client";
-import { prisma } from "../../lib/prisma"; // Verifica sa fie aceeasi cale ca in teren.controller.ts
+import { Prisma, UserRole } from "../../generated/prisma/client";
+import { AppError } from "../../errors/app-error";
+import { parseInput } from "../../middleware/parse-input";
+import { prisma } from "../../lib/prisma";
 import { getAuth } from "../../middleware/require-auth";
-const VALID_AGE_CATEGORIES = Object.values(MatchAgeCategory);
+import { hasRole } from "../auth/roles";
+import { championshipEligibility, type IneligibilityCode } from "./championship.rules";
+import { championshipIdSchema, championshipInputSchema, championshipListQuerySchema } from "./championship.schemas";
 
-function validateChampionshipPayload(body: any) {
-  const errors: string[] = [];
+/**
+ * GET /api/championships - Lista campionatelor (US-19/US-20).
+ * Filtre opționale: `ageCategory` (campionatele care acceptă categoria) și `eligibility`
+ * (`AVAILABLE`: la care utilizatorul se poate înscrie sau e deja înscris; `UNAVAILABLE`: celelalte).
+ * Fiecare campionat are `participantCount` și `eligibility` (cu motivul, dacă nu poate participa).
+ */
+export async function listChampionships(req: Request, res: Response) {
+  const { user } = getAuth(res);
+  const query = parseInput(championshipListQuerySchema, req.query);
 
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  if (name.length < 3 || name.length > 128) {
-    errors.push("Numele competitiei trebuie sa aiba intre 3 si 128 de caractere.");
-  }
-
-  if (!VALID_AGE_CATEGORIES.includes(body.ageCategory)) {
-    errors.push(`Categoria de varsta invalida. Valori permise: ${VALID_AGE_CATEGORIES.join(", ")}.`);
-  }
-
-  const startDate = new Date(body.startDate);
-  const endDate = new Date(body.endDate);
-  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-    errors.push("Perioada (startDate si endDate) trebuie sa contina date valide (ex: YYYY-MM-DD).");
-  } else if (endDate < startDate) {
-    errors.push("Data de final nu poate fi inaintea datei de inceput.");
-  }
-
-  const maxParticipants = Number(body.maxParticipants);
-  if (!Number.isInteger(maxParticipants) || maxParticipants < 2 || maxParticipants > 256) {
-    errors.push("Numarul maxim de participanti trebuie sa fie un numar intreg intre 2 si 256.");
-  }
-
-  const rules = typeof body.rules === "string" ? body.rules.trim() : "";
-  if (rules.length < 10) {
-    errors.push("Regulamentul trebuie sa aiba cel putin 10 caractere.");
-  }
-
-  const prizes = typeof body.prizes === "string" ? body.prizes.trim() : "";
-  if (prizes.length < 3) {
-    errors.push("Premiile trebuie sa aiba cel putin 3 caractere.");
-  }
-
-  return {
-    errors,
-    data: {
-      name,
-      ageCategory: body.ageCategory as MatchAgeCategory,
-      startDate,
-      endDate,
-      maxParticipants,
-      rules,
-      prizes,
-    },
-  };
-}
-
-/** GET /api/championships - Lista tuturor campionatelor */
-export async function listChampionships(_req: Request, res: Response) {
-  try {
-    const championships = await prisma.championship.findMany({
-      orderBy: { startDate: "asc" },
+  const [viewer, championships] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { dateOfBirth: true } }),
+    prisma.championship.findMany({
+      where: query.ageCategory ? { ageCategories: { has: query.ageCategory } } : undefined,
+      orderBy: [{ startDate: "asc" }, { id: "asc" }],
       include: {
-        organizer: {
-          select: { id: true, name: true, email: true },
-        },
-        participants: { select: { userId: true } },
+        organizer: { select: { id: true, name: true } },
+        _count: { select: { participants: true } },
+        // Doar înscrierea utilizatorului curent, nu lista tuturor participanților.
+        participants: { where: { userId: user.id }, select: { userId: true } },
       },
-    });
-    res.json({ championships });
-  } catch (err) {
-    console.error("Eroare la listarea campionatelor:", err);
-    res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Nu s-au putut incarca campionatele." } });
-  }
+    }),
+  ]);
+
+  const now = new Date();
+  const presented = championships.map(({ _count, participants, ...championship }) => ({
+    ...championship,
+    participantCount: _count.participants,
+    eligibility: championshipEligibility(
+      {
+        championship,
+        participantCount: _count.participants,
+        viewer: { role: user.role, dateOfBirth: viewer.dateOfBirth, isEnrolled: participants.length > 0 },
+      },
+      now,
+    ),
+  }));
+
+  const filtered = query.eligibility
+    ? presented.filter((c) => (c.eligibility.status === "UNAVAILABLE") === (query.eligibility === "UNAVAILABLE"))
+    : presented;
+  res.json({ championships: filtered });
 }
 
 /** POST /api/championships - Creare campionat (doar Organizator sau Admin) */
 export async function createChampionship(req: Request, res: Response) {
-  try {
-    const { user } = getAuth(res);
-    if (!user || (user.role !== UserRole.CHAMPIONSHIP_ORGANIZER )) {
-      res.status(403).json({
-        error: { code: "FORBIDDEN", message: "Doar organizatorii de campionate pot crea un campionat." },
-      });
-      return;
-    }
+  const { user } = getAuth(res);
+  // ADMIN trece și el (hasRole), ca să poată crea campionate din perspectiva organizatorului.
+  if (!hasRole(user.role, [UserRole.CHAMPIONSHIP_ORGANIZER])) {
+    throw new AppError(403, "FORBIDDEN", "Doar organizatorii de campionate pot crea un campionat.");
+  }
+  // Validarea e în afara `try`, ca erorile ei să ajungă la errorHandler ca 400, cu erorile pe câmpuri.
+  const data = parseInput(championshipInputSchema, req.body);
 
-    const { errors, data } = validateChampionshipPayload(req.body);
-    if (errors.length > 0) {
-      res.status(400).json({ error: { code: "VALIDATION_ERROR", message: errors[0], details: errors } });
-      return;
-    }
+  try {
 
     const championship = await prisma.championship.create({
       data: {
@@ -95,7 +70,7 @@ export async function createChampionship(req: Request, res: Response) {
         organizerId: user.id,
       },
       include: {
-        organizer: { select: { id: true, name: true, email: true } },
+        organizer: { select: { id: true, name: true } },
         participants: { select: { userId: true } },
       },
     });
@@ -113,7 +88,7 @@ export async function getChampionship(req: Request, res: Response) {
     const id = String(req.params.id);
     const championship = await prisma.championship.findUnique({
       where: { id },
-      include: { organizer: { select: { id: true, name: true, email: true } } },
+      include: { organizer: { select: { id: true, name: true } } },
     });
     if (!championship) {
       res.status(404).json({ error: { code: "NOT_FOUND", message: "Campionatul nu a fost gasit." } });
@@ -128,9 +103,11 @@ export async function getChampionship(req: Request, res: Response) {
 
 /** PUT /api/championships/:id - Modificare campionat (doar creatorul sau Admin) */
 export async function updateChampionship(req: Request, res: Response) {
+  const { user } = getAuth(res);
+  const { id } = parseInput(championshipIdSchema, req.params);
+  const data = parseInput(championshipInputSchema, req.body);
+
   try {
-    const user = (req as any).user;
-    const  id  = String(req.params.id);
 
     const existing = await prisma.championship.findUnique({ where: { id } });
     if (!existing) {
@@ -138,16 +115,12 @@ export async function updateChampionship(req: Request, res: Response) {
       return;
     }
 
-    if (existing.organizerId !== user.id && user.role !== UserRole.ADMIN) {
+    // Doar Administratorul (orice campionat) și organizatorul de campionat care l-a creat; jucătorii doar se înscriu.
+    const isOwnOrganizer = user.role === UserRole.CHAMPIONSHIP_ORGANIZER && existing.organizerId === user.id;
+    if (user.role !== UserRole.ADMIN && !isOwnOrganizer) {
       res.status(403).json({
         error: { code: "FORBIDDEN", message: "Doar organizatorul campionatului sau administratorul il poate modifica." },
       });
-      return;
-    }
-
-    const { errors, data } = validateChampionshipPayload(req.body);
-    if (errors.length > 0) {
-      res.status(400).json({ error: { code: "VALIDATION_ERROR", message: errors[0], details: errors } });
       return;
     }
 
@@ -155,7 +128,7 @@ export async function updateChampionship(req: Request, res: Response) {
       where: { id },
       data,
       include: {
-        organizer: { select: { id: true, name: true, email: true } },
+        organizer: { select: { id: true, name: true } },
       },
     });
 
@@ -166,145 +139,86 @@ export async function updateChampionship(req: Request, res: Response) {
   }
 }
 
-function getAgeCategoryFromDob(dateOfBirth: Date, referenceDate: Date = new Date()): MatchAgeCategory {
-  let age = referenceDate.getFullYear() - dateOfBirth.getFullYear();
-  const m = referenceDate.getMonth() - dateOfBirth.getMonth();
-  if (m < 0 || (m === 0 && referenceDate.getDate() < dateOfBirth.getDate())) {
-    age--;
-  }
-  if (age < 12) return MatchAgeCategory.U12;
-  if (age < 15) return MatchAgeCategory.U15;
-  if (age < 18) return MatchAgeCategory.U18;
-  if (age < 35) return MatchAgeCategory.SENIOR;
-  return MatchAgeCategory.VETERANS_35_PLUS;
-}
+/** Codul HTTP al fiecărui motiv pentru care înscrierea e refuzată. */
+const JOIN_ERROR_STATUS: Record<IneligibilityCode, number> = {
+  NOT_A_PLAYER: 403,
+  ENDED: 409,
+  ALREADY_STARTED: 409,
+  DATE_OF_BIRTH_REQUIRED: 400,
+  AGE_CATEGORY_MISMATCH: 403,
+  FULL: 409,
+};
 
-/** POST /api/championships/:id/join - Inscriere jucator la campionat */
+/**
+ * POST /api/championships/:id/join - Inscriere jucator la campionat (US-20).
+ * Numărarea locurilor și inserarea se fac sub blocarea campionatului (`FOR UPDATE`),
+ * ca două înscrieri simultane să nu depășească numărul maxim de participanți.
+ */
 export async function joinChampionship(req: Request, res: Response) {
-  try {
-    const { user } = getAuth(res);
-    const id = String(req.params.id);
+  const { user } = getAuth(res);
+  const { id } = parseInput(championshipIdSchema, req.params);
 
-    if (user.role !== UserRole.PLAYER && user.role !== UserRole.CHAMPIONSHIP_ORGANIZER) {
-      res.status(403).json({
-        error: { code: "FORBIDDEN", message: "Doar jucatorii se pot inscrie la un campionat." },
-      });
-      return;
-    }
-
-    const dbUser = await prisma.user.findUnique({
-      where: { id: user.id },
-      select: { id: true, dateOfBirth: true },
-    });
-
-    if (!dbUser?.dateOfBirth) {
-      res.status(400).json({
-        error: {
-          code: "MISSING_DOB",
-          message: "Completeaza data nasterii in profil pentru a te putea inscrie.",
-        },
-      });
-      return;
-    }
-
-    const championship = await prisma.championship.findUnique({
-      where: { id },
-      include: { participants: { select: { userId: true } } },
-    });
-
-    if (!championship) {
-      res.status(404).json({ error: { code: "NOT_FOUND", message: "Campionatul nu a fost gasit." } });
-      return;
-    }
-
-    if (new Date() >= championship.startDate) {
-      res.status(400).json({
-        error: { code: "ALREADY_STARTED", message: "Campionatul a inceput deja." },
-      });
-      return;
-    }
-
-    const alreadyJoined = championship.participants.some((p) => p.userId === user.id);
-    if (alreadyJoined) {
-      res.status(400).json({
-        error: { code: "ALREADY_JOINED", message: "Esti deja inscris la acest campionat." },
-      });
-      return;
-    }
-
-    if (championship.participants.length >= championship.maxParticipants) {
-      res.status(400).json({
-        error: { code: "FULL", message: "Nu mai sunt locuri disponibile in acest campionat." },
-      });
-      return;
-    }
-
-    const userCategory = getAgeCategoryFromDob(dbUser.dateOfBirth);
-    if (userCategory !== championship.ageCategory) {
-      res.status(400).json({
-        error: {
-          code: "AGE_CATEGORY_MISMATCH",
-          message: `Inscrierea este permisa doar pentru categoria ${championship.ageCategory}.`,
-        },
-      });
-      return;
-    }
-
-    await prisma.championshipParticipant.create({
-      data: { championshipId: id, userId: user.id },
-    });
-
-    res.status(201).json({ joined: true });
-  } catch (err) {
-    console.error("Eroare la inscrierea in campionat:", err);
-    res.status(500).json({
-      error: { code: "INTERNAL_ERROR", message: "Nu s-a putut realiza inscrierea." },
-    });
+  // Organizatorul și administratorul trec și ei (hasRole), ca la meciuri.
+  if (!hasRole(user.role, [UserRole.PLAYER])) {
+    throw new AppError(403, "FORBIDDEN", "Doar jucătorii se pot înscrie la un campionat.");
   }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM championships WHERE id = ${id}::uuid FOR UPDATE`;
+      const championship = await tx.championship.findUnique({
+        where: { id },
+        include: { _count: { select: { participants: true } } },
+      });
+      if (!championship) throw new AppError(404, "NOT_FOUND", "Campionatul nu a fost găsit.");
+      const existing = await tx.championshipParticipant.findUnique({
+        where: { championshipId_userId: { championshipId: id, userId: user.id } },
+      });
+      const dbUser = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { dateOfBirth: true } });
+      // Aceleași reguli și mesaje ca în listă (`eligibility`).
+      const eligibility = championshipEligibility({
+        championship,
+        participantCount: championship._count.participants,
+        viewer: { role: user.role, dateOfBirth: dbUser.dateOfBirth, isEnrolled: existing !== null },
+      });
+      if (eligibility.status === "ENROLLED") {
+        throw new AppError(409, "ALREADY_JOINED", "Ești deja înscris la acest campionat.");
+      }
+      if (eligibility.reason) {
+        throw new AppError(JOIN_ERROR_STATUS[eligibility.reason.code], eligibility.reason.code, eligibility.reason.message);
+      }
+
+      await tx.championshipParticipant.create({ data: { championshipId: id, userId: user.id } });
+    });
+  } catch (error) {
+    // Plasa de siguranță: cheia primară (campionat, jucător) respinge o înscriere dublă.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new AppError(409, "ALREADY_JOINED", "Ești deja înscris la acest campionat.");
+    }
+    throw error;
+  }
+
+  res.status(201).json({ joined: true });
 }
 
-/** DELETE /api/championships/:id/join - Retragere jucator inainte de inceperea campionatului */
+/**
+ * DELETE /api/championships/:id/join - Retragere jucator inainte de inceperea campionatului (US-20).
+ * Folosește aceeași blocare ca înscrierea, ca locurile să rămână corecte.
+ */
 export async function leaveChampionship(req: Request, res: Response) {
-  try {
-    const { user } = getAuth(res);
-    const id = String(req.params.id);
+  const { user } = getAuth(res);
+  const { id } = parseInput(championshipIdSchema, req.params);
 
-    const championship = await prisma.championship.findUnique({ where: { id } });
-    if (!championship) {
-      res.status(404).json({ error: { code: "NOT_FOUND", message: "Campionatul nu a fost gasit." } });
-      return;
-    }
-
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM championships WHERE id = ${id}::uuid FOR UPDATE`;
+    const championship = await tx.championship.findUnique({ where: { id }, select: { startDate: true } });
+    if (!championship) throw new AppError(404, "NOT_FOUND", "Campionatul nu a fost găsit.");
     if (new Date() >= championship.startDate) {
-      res.status(400).json({
-        error: {
-          code: "ALREADY_STARTED",
-          message: "Nu te mai poti retrage dupa inceperea campionatului.",
-        },
-      });
-      return;
+      throw new AppError(409, "ALREADY_STARTED", "Nu te mai poți retrage după începerea campionatului.");
     }
+    const { count } = await tx.championshipParticipant.deleteMany({ where: { championshipId: id, userId: user.id } });
+    if (count === 0) throw new AppError(404, "NOT_JOINED", "Nu ești înscris la acest campionat.");
+  });
 
-    const existing = await prisma.championshipParticipant.findUnique({
-      where: { championshipId_userId: { championshipId: id, userId: user.id } },
-    });
-
-    if (!existing) {
-      res.status(404).json({
-        error: { code: "NOT_JOINED", message: "Nu esti inscris la acest campionat." },
-      });
-      return;
-    }
-
-    await prisma.championshipParticipant.delete({
-      where: { championshipId_userId: { championshipId: id, userId: user.id } },
-    });
-
-    res.json({ left: true });
-  } catch (err) {
-    console.error("Eroare la retragerea din campionat:", err);
-    res.status(500).json({
-      error: { code: "INTERNAL_ERROR", message: "Nu s-a putut realiza retragerea." },
-    });
-  }
+  res.json({ left: true });
 }
