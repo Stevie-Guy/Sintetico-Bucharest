@@ -148,6 +148,49 @@ const matches: DemoMatch[] = [
   { reservation: 23, category: "AGE_15_18", maxPlayers: 10, participants: ["matei.rusu", "luca.preda", "david.oprea"] },
 ];
 
+/**
+ * US-19/US-20: campionate demo, create de organizator, pentru categorii de vârstă diferite.
+ * `start`/`end` sunt zile față de azi. Includ un campionat plin, unul în desfășurare și unul încheiat,
+ * ca filtrul de eligibilitate să arate toate motivele (ex. pentru andrei.popescu, Seniori).
+ */
+type DemoChampionship = {
+  name: string; categories: MatchAgeCategory[]; start: number; end: number; max: number;
+  rules: string; prizes: string; participants: string[];
+};
+const championships: DemoChampionship[] = [
+  { name: "Liga de Iarnă Seniori", categories: ["SENIOR"], start: 14, end: 60, max: 16,
+    rules: "Meciuri 6+1, câte 2 reprize de 25 de minute. Fiecare echipă joacă o dată cu toate celelalte.",
+    prizes: "Trofeu și 1.500 RON pentru locul 1", participants: ["mihai.stan", "alex.georgescu", "cristi.dumitru", "george.nistor"] },
+  { name: "Cupa Primăverii 18+", categories: ["AGE_18_21", "SENIOR"], start: 90, end: 120, max: 32,
+    rules: "Grupe de câte 4 echipe, apoi eliminare directă. Lotul are minimum 8 jucători.",
+    prizes: "Cupă, medalii și echipament pentru câștigători", participants: ["bogdan.ene", "stefan.tudor"] },
+  { name: "Cupa Under 21", categories: ["AGE_18_21"], start: 30, end: 60, max: 8,
+    rules: "Doar jucători de 18–20 de ani. Meciuri de 2 x 20 de minute.",
+    prizes: "Medalii și o masă festivă", participants: [] },
+  { name: "Cupa Veteranilor București", categories: ["VETERANS_35_PLUS"], start: 21, end: 45, max: 8,
+    rules: "Fair-play înainte de toate. Schimbări nelimitate, meciuri de 2 x 20 de minute.",
+    prizes: "Trofeu și 800 RON", participants: ["dan.voicu", "florin.matei", "catalin.ilie"] },
+  { name: "Turneul Juniorilor", categories: ["AGE_12_15", "AGE_15_18"], start: 10, end: 30, max: 12,
+    rules: "Cu acordul părinților pentru jucătorii sub 16 ani. Meciuri de 2 x 20 de minute.",
+    prizes: "Medalii pentru toți participanții, cupă pentru primele 3 echipe", participants: ["luca.preda", "matei.rusu"] },
+  { name: "Mini-Liga Copiilor", categories: ["UNDER_12"], start: 20, end: 40, max: 8,
+    rules: "Meciuri 5+1 pe jumătate de teren, câte 2 reprize de 15 minute.",
+    prizes: "Diplome și mingi de fotbal", participants: [] },
+  // Plin: 8 din 8, ca andrei.popescu să vadă motivul „Nu mai sunt locuri libere.”
+  { name: "Super Cupa Sectorului 3", categories: ["SENIOR"], start: 7, end: 9, max: 8,
+    rules: "Turneu de weekend, eliminare directă. Meciuri de 2 x 15 minute.",
+    prizes: "Trofeu și 500 RON",
+    participants: ["mihai.stan", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor", "george.nistor", "darius.lazar"] },
+  // În desfășurare
+  { name: "Campionatul de Toamnă", categories: ["SENIOR"], start: -20, end: 10, max: 16,
+    rules: "Campionat în sistem tur-retur, meciurile se joacă în weekend.",
+    prizes: "Trofeu și 1.000 RON", participants: ["andrei.popescu", "mihai.stan", "vlad.constantin", "darius.lazar"] },
+  // Încheiat
+  { name: "Cupa de Vară", categories: ["SENIOR", "VETERANS_35_PLUS"], start: -150, end: -120, max: 16,
+    rules: "Turneu de vară pe terenurile din Sectorul 1.",
+    prizes: "Trofeu și medalii", participants: ["alex.georgescu", "dan.voicu", "sorin.badea"] },
+];
+
 const email = (key: string) => `${key}@${DEMO_DOMAIN}`;
 
 /** Ziua de azi în București, ca dată `@db.Date` (miezul nopții UTC). */
@@ -267,8 +310,16 @@ async function main() {
     }
   }
 
+  for (const item of championships) {
+    await prisma.championship.create({ data: {
+      name: item.name, ageCategories: item.categories, startDate: addDays(today, item.start), endDate: addDays(today, item.end),
+      maxParticipants: item.max, rules: item.rules, prizes: item.prizes, organizerId: userIds.get("radu.marin")!,
+      participants: { create: item.participants.map((key) => ({ userId: userIds.get(key)! })) },
+    } });
+  }
+
   console.log(`Date demo create: ${users.length} conturi, ${fields.length} terenuri, ${blocks.length} intervale indisponibile, ` +
-    `${reservations.length} rezervări, ${matches.length} meciuri.`);
+    `${reservations.length} rezervări, ${matches.length} meciuri, ${championships.length} campionate.`);
   console.log(`Parola tuturor conturilor demo: ${DEMO_PASSWORD}`);
   console.log(`  Jucător:              ${email("andrei.popescu")}`);
   console.log(`  Administrator teren:  ${email("ion.ionescu")}`);

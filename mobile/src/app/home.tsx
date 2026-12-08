@@ -59,6 +59,7 @@ export default function HomeScreen() {
           title: "Creează campionat",
           description: "Organizează o competiție nouă",
           href: "/championships/new" as Href,
+          feature: "crea un campionat",
         },
       ]
     : menu;

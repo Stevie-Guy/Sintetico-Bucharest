@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../../middleware/require-auth";
+import { requireCompleteProfile } from "../../middleware/require-complete-profile";
 import {
   createChampionship,
   listChampionships,
@@ -10,10 +11,12 @@ import {
 } from "./championship.controller";
 
 export const championshipRouter = Router();
+// Campionatele se văd doar cu cont; acțiunile care modifică date cer profil complet, ca la meciuri.
+championshipRouter.use(requireAuth);
 
 championshipRouter.get("/", listChampionships);
-championshipRouter.post("/", requireAuth, createChampionship);
-championshipRouter.put("/:id", requireAuth, updateChampionship);
+championshipRouter.post("/", requireCompleteProfile, createChampionship);
+championshipRouter.put("/:id", requireCompleteProfile, updateChampionship);
 championshipRouter.get("/:id", getChampionship);
-championshipRouter.post("/:id/join", requireAuth, joinChampionship);
-championshipRouter.delete("/:id/join", requireAuth, leaveChampionship);
+championshipRouter.post("/:id/join", requireCompleteProfile, joinChampionship);
+championshipRouter.delete("/:id/join", requireCompleteProfile, leaveChampionship);

@@ -15,9 +15,19 @@ export function validateMatchTime(startsAt: Date, reservation: { startsAtUtc: Da
   }
 }
 
+/** Categoria de meci (și de campionat) corespunzătoare datei nașterii. */
+export function matchCategoryFromBirth(dateOfBirth: Date, now = new Date()): MatchAgeCategory {
+  return categories[calculateAgeCategory(dateOfBirth, now)];
+}
+
+/** Textul afișat pentru o categorie (ex. `AGE_18_21` → „18-21”). */
+export function matchCategoryLabel(category: MatchAgeCategory): string {
+  return (Object.keys(categories) as AgeCategory[]).find((label) => categories[label] === category) ?? category;
+}
+
 export function requireMatchingAge(dateOfBirth: Date | null, category: MatchAgeCategory, now = new Date()) {
   if (!dateOfBirth) throw new AppError(400, "DATE_OF_BIRTH_REQUIRED", "Completează data nașterii în profil înainte de înscriere.");
-  if (categories[calculateAgeCategory(dateOfBirth, now)] !== category) {
+  if (matchCategoryFromBirth(dateOfBirth, now) !== category) {
     throw new AppError(403, "AGE_CATEGORY_MISMATCH", "Categoria ta de vârstă nu corespunde meciului.");
   }
 }

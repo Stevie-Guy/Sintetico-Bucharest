@@ -374,6 +374,39 @@ export function ChipRow<T extends string>({
   return <View style={styles.chips}>{chips}</View>;
 }
 
+/** Ca `ChipRow`, dar cu mai multe opțiuni alese odată: o apăsare pe o opțiune aleasă o deselectează. */
+export function MultiChipRow<T extends string>({
+  options,
+  selected,
+  onChange,
+}: {
+  options: readonly { value: T; label: string }[];
+  selected: readonly T[];
+  onChange: (values: T[]) => void;
+}) {
+  return (
+    <View style={styles.chips}>
+      {options.map((o) => {
+        const active = selected.includes(o.value);
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() =>
+              // Păstrează ordinea din `options`, oricare ar fi ordinea apăsărilor.
+              onChange(options.map((x) => x.value).filter((v) => (v === o.value ? !active : selected.includes(v))))
+            }
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: active }}
+            style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && styles.chipPressed]}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextActive]}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** Comutator între 2–3 opțiuni egale (ex. stările rezervărilor). */
 export function Segmented<T extends string>({
   options,

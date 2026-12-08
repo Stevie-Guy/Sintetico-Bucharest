@@ -1,19 +1,16 @@
 import { apiRequest } from "@/api/client";
+import type { UserRole } from "@/features/auth/api";
+import { matchCategories, type MatchAgeCategory } from "@/lib/labels";
 
-export type AgeCategory = "U12" | "U15" | "U18" | "SENIOR" | "VETERANS_35_PLUS";
-
-export const AGE_CATEGORY_OPTIONS: { value: AgeCategory; label: string }[] = [
-  { value: "U12", label: "U12" },
-  { value: "U15", label: "U15" },
-  { value: "U18", label: "U18" },
-  { value: "SENIOR", label: "Seniori" },
-  { value: "VETERANS_35_PLUS", label: "Veterani 35+" },
-];
+// Campionatele folosesc aceleași categorii de vârstă ca meciurile (enum-ul `MatchAgeCategory` din API).
+export type AgeCategory = MatchAgeCategory;
+export const AGE_CATEGORY_OPTIONS = matchCategories;
 
 export interface Championship {
   id: string;
   name: string;
-  ageCategory: AgeCategory;
+  /** Categoriile de vârstă care se pot înscrie (cel puțin una). */
+  ageCategories: AgeCategory[];
   startDate: string;
   endDate: string;
   maxParticipants: number;
@@ -23,14 +20,38 @@ export interface Championship {
   organizer?: {
     id: string;
     name: string | null;
-    email: string;
   };
-  participants?: { userId: string }[];
+}
+
+/** US-20: dacă utilizatorul poate participa (calculat de server, cu motivul dacă nu poate). */
+export type EligibilityStatus = "ENROLLED" | "AVAILABLE" | "UNAVAILABLE";
+export interface Eligibility {
+  status: EligibilityStatus;
+  reason?: { code: string; message: string };
+}
+
+/** Un campionat din listă: are și numărul de participanți și eligibilitatea utilizatorului. */
+export interface ChampionshipListItem extends Championship {
+  participantCount: number;
+  eligibility: Eligibility;
+}
+
+/** Filtrul de eligibilitate: „Disponibile” include și campionatele la care ești deja înscris. */
+export type EligibilityFilter = "AVAILABLE" | "UNAVAILABLE";
+export const eligibilityFilters: { value: EligibilityFilter; label: string }[] = [
+  { value: "AVAILABLE", label: "Disponibile" },
+  { value: "UNAVAILABLE", label: "Indisponibile" },
+];
+
+export interface ChampionshipFilters {
+  ageCategory: AgeCategory | null;
+  eligibility: EligibilityFilter | null;
 }
 
 export interface ChampionshipInput {
   name: string;
-  ageCategory: AgeCategory;
+  /** Categoriile de vârstă care se pot înscrie (cel puțin una). */
+  ageCategories: AgeCategory[];
   startDate: string;
   endDate: string;
   maxParticipants: number;
@@ -38,8 +59,25 @@ export interface ChampionshipInput {
   prizes: string;
 }
 
-export function listChampionships(token?: string | null) {
-  return apiRequest<{ championships: Championship[] }>("/api/championships", { token });
+/**
+ * Cine poate edita un campionat, după perspectiva activă: Administratorul (orice campionat) și
+ * organizatorul de campionat (doar pe ale lui). Jucătorul nu editează campionate, doar se înscrie;
+ * adminul care a creat un campionat și trece în perspectiva de jucător nu îl mai poate edita.
+ */
+export function canEditChampionship(
+  session: { activeRole: UserRole; user: { id: string } },
+  championship: Pick<Championship, "organizerId">,
+): boolean {
+  if (session.activeRole === "ADMIN") return true;
+  return session.activeRole === "CHAMPIONSHIP_ORGANIZER" && championship.organizerId === session.user.id;
+}
+
+export function listChampionships(token: string, filters: ChampionshipFilters) {
+  const params = new URLSearchParams();
+  if (filters.ageCategory) params.set("ageCategory", filters.ageCategory);
+  if (filters.eligibility) params.set("eligibility", filters.eligibility);
+  const query = params.toString();
+  return apiRequest<{ championships: ChampionshipListItem[] }>(`/api/championships${query ? `?${query}` : ""}`, { token });
 }
 
 export function createChampionship(token: string, body: ChampionshipInput) {
