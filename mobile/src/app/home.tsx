@@ -24,6 +24,7 @@ const playerMenu: MenuItem[] = [
   { icon: "➕", title: "Creează meci", description: "Pe o rezervare aprobată", href: "/matches/new", feature: "crea un meci" },
   { icon: "🏟️", title: "Terenuri", description: "Rezervă un interval liber", href: "/fields" },
   { icon: "📅", title: "Rezervările mele", description: "Vezi dacă s-au aprobat", href: "/reservations" },
+  { icon: "🏅", title: "Campionate", description: "Vezi competițiile active", href: "/championships" as Href },
 ];
 
 const fieldAdminMenu: MenuItem[] = [
@@ -34,6 +35,7 @@ const fieldAdminMenu: MenuItem[] = [
 const adminMenu: MenuItem[] = [
   { icon: "🏟️", title: "Terenuri", description: "Toate terenurile", href: "/fields" },
   { icon: "⚽", title: "Meciuri", description: "Viitoare și încheiate", href: "/matches" },
+  { icon: "🏅", title: "Campionate", description: "Toate campionatele", href: "/championships" as Href },
 ];
 
 // Ecranul principal după autentificare. Meniul depinde de perspectiva activă (`activeRole`).
@@ -48,6 +50,18 @@ export default function HomeScreen() {
   if (!session) return <Redirect href="/" />;
 
   const menu = session.isPlayer ? playerMenu : session.isFieldAdmin ? fieldAdminMenu : adminMenu;
+  const finalMenu =
+  session.activeRole === "CHAMPIONSHIP_ORGANIZER"
+    ? [
+        ...menu,
+        {
+          icon: "➕",
+          title: "Creează campionat",
+          description: "Organizează o competiție nouă",
+          href: "/championships/new" as Href,
+        },
+      ]
+    : menu;
   const unread = notifications.data?.unreadCount ?? 0;
   const name = session.user.email.split("@")[0];
 
@@ -111,7 +125,7 @@ export default function HomeScreen() {
 
           <Text style={styles.sectionTitle}>Ce vrei să faci?</Text>
           <View style={styles.grid}>
-            {menu.map((item) => (
+            {finalMenu.map((item) => (
               <Pressable
                 key={item.title}
                 onPress={() =>

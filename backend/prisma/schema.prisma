@@ -67,7 +67,9 @@ model User {
   submittedMatchResults Match[]            @relation("MatchResultSubmitter")
   correctedMatchResults Match[]            @relation("MatchResultCorrector")
   matchParticipations   MatchParticipant[]
-
+  championships         Championship[]
+  championshipParticipations  ChampionshipParticipant[]
+  
   // Poziția în clasament se calculează numărând jucătorii cu mai multe puncte.
   @@index([rankPoints])
   @@map("users")
@@ -256,4 +258,39 @@ model MatchParticipant {
   @@id([matchId, userId])
   @@index([userId])
   @@map("match_participants")
+}
+
+model Championship {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            String           @db.VarChar(128)
+  ageCategory     MatchAgeCategory @map("age_category")
+  startDate       DateTime         @map("start_date") @db.Date
+  endDate         DateTime         @map("end_date") @db.Date
+  maxParticipants Int              @map("max_participants")
+  rules           String           @db.Text
+  prizes          String           @db.Text
+
+  organizerId String @map("organizer_id") @db.Uuid
+  organizer   User   @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  participants ChampionshipParticipant[]
+  
+  @@index([organizerId])
+  @@index([startDate])
+  @@map("championships")
+}
+
+model ChampionshipParticipant {
+  championshipId String       @map("championship_id") @db.Uuid
+  championship   Championship @relation(fields: [championshipId], references: [id], onDelete: Cascade)
+  userId         String       @map("user_id") @db.Uuid
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt       DateTime     @default(now()) @map("joined_at")
+
+  @@id([championshipId, userId])
+  @@index([userId])
+  @@map("championship_participants")
 }
