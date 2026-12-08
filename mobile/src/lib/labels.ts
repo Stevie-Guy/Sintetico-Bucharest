@@ -7,11 +7,12 @@ export const sectors: { value: Sector; label: string }[] = [1, 2, 3, 4, 5, 6].ma
 }));
 export const sectorLabel = (s: Sector) => sectors.find((x) => x.value === s)?.label ?? s;
 
-export type MatchAgeCategory = "U12" | "U15" | "U18" | "SENIOR" | "VETERANS_35_PLUS";
+export type MatchAgeCategory = "UNDER_12" | "AGE_12_15" | "AGE_15_18" | "AGE_18_21" | "SENIOR" | "VETERANS_35_PLUS";
 export const matchCategories: { value: MatchAgeCategory; label: string }[] = [
-  { value: "U12", label: "U12" },
-  { value: "U15", label: "U15" },
-  { value: "U18", label: "U18" },
+  { value: "UNDER_12", label: "Sub 12" },
+  { value: "AGE_12_15", label: "12-15" },
+  { value: "AGE_15_18", label: "15-18" },
+  { value: "AGE_18_21", label: "18-21" },
   { value: "SENIOR", label: "Seniori" },
   { value: "VETERANS_35_PLUS", label: "Veterani 35+" },
 ];
@@ -25,11 +26,12 @@ export const matchOccupancies: { value: MatchOccupancy; label: string }[] = [
   { value: "ALMOST_EMPTY", label: "Aproape goale" },
 ];
 
-/** Categoria din profil (texte din API: „U12”, „Seniori”, „Veterani 35+”) → categoria de meci. */
+/** Categoria din profil (texte din API: „Sub 12”, „12-15”, „Seniori”, „Veterani 35+”…) → categoria de meci. */
 export const profileCategoryToMatch: Record<string, MatchAgeCategory> = {
-  U12: "U12",
-  U15: "U15",
-  U18: "U18",
+  "Sub 12": "UNDER_12",
+  "12-15": "AGE_12_15",
+  "15-18": "AGE_15_18",
+  "18-21": "AGE_18_21",
   Seniori: "SENIOR",
   "Veterani 35+": "VETERANS_35_PLUS",
 };

@@ -13,7 +13,7 @@ export default function NewFieldScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ title: "Adaugă teren" }} />
-      <Title subtitle="După salvare, setează programul și intervalele în care terenul se poate rezerva.">Teren nou 🏟️</Title>
+      <Title subtitle="După salvare, setează programul terenului. Jucătorii îl pot rezerva oricând în program, cât timp e liber.">Teren nou 🏟️</Title>
       <FieldForm
         submitLabel="Salvează terenul"
         feature="adăuga un teren"

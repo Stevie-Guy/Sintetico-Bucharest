@@ -60,7 +60,7 @@ Ca **jucător**, vreau să-mi editez profilul (nume, dată de naștere, poziție
 
 **US-04: Categorie de vârstă automată**
 Ca **jucător**, vreau să fiu încadrat automat într-o categorie de vârstă, ca să joc doar cu persoane din categoria mea.
-- Categoria (U12, U15, U18, Seniori, Veterani 35+) se calculează din data nașterii.
+- Categoria (Sub 12, 12-15, 15-18, 18-21, Seniori, Veterani 35+) se calculează din data nașterii.
 - Categoria se actualizează când se schimbă data nașterii sau trece pragul de vârstă.
 - Categoria este vizibilă în profil și nu se poate edita direct.
 

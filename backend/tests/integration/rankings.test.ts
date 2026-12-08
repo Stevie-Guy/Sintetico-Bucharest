@@ -81,31 +81,32 @@ describe("/api/rankings (US-17)", () => {
 
   it("recalculează poziția în categoria filtrată și păstrează locul global", async () => {
     await account({ name: "A Senior", age: 25, points: 1300 });
-    await account({ name: "Ana U18", age: 16, points: 1200 });
-    await account({ name: "Bogdan U18", age: 16, points: 1100 });
-    await account({ name: "Daria U15", age: 14, points: 1000 });
+    await account({ name: "Ana 15-18", age: 16, points: 1200 });
+    await account({ name: "Bogdan 15-18", age: 16, points: 1100 });
+    await account({ name: "Daria 12-15", age: 14, points: 1000 });
 
     const response = await request(app)
-      .get("/api/rankings?ageCategory=U18")
+      .get("/api/rankings?ageCategory=AGE_15_18")
       .set("Authorization", viewer.token)
       .expect(200);
     expect(response.body.players).toMatchObject([
-      { name: "Ana U18", points: 1200, position: 1, globalPosition: 2 },
-      { name: "Bogdan U18", points: 1100, position: 2, globalPosition: 3 },
+      { name: "Ana 15-18", points: 1200, position: 1, globalPosition: 2 },
+      { name: "Bogdan 15-18", points: 1100, position: 2, globalPosition: 3 },
     ]);
     expect(response.body.hasMore).toBe(false);
   });
 
   it("filtrează corect pragurile categoriilor de vârstă", async () => {
-    for (const age of [11, 12, 14, 15, 17, 18, 34, 35]) {
+    for (const age of [11, 12, 14, 15, 17, 18, 20, 21, 34, 35]) {
       await account({ name: `Vârsta ${age}`, age, points: 1000 - age });
     }
 
     const expectedByCategory = {
-      U12: ["Vârsta 11"],
-      U15: ["Vârsta 12", "Vârsta 14"],
-      U18: ["Vârsta 15", "Vârsta 17"],
-      SENIOR: ["Vizitator", "Vârsta 18", "Vârsta 34"],
+      UNDER_12: ["Vârsta 11"],
+      AGE_12_15: ["Vârsta 12", "Vârsta 14"],
+      AGE_15_18: ["Vârsta 15", "Vârsta 17"],
+      AGE_18_21: ["Vârsta 18", "Vârsta 20"],
+      SENIOR: ["Vizitator", "Vârsta 21", "Vârsta 34"],
       VETERANS_35_PLUS: ["Vârsta 35"],
     };
     for (const [category, expectedNames] of Object.entries(expectedByCategory)) {

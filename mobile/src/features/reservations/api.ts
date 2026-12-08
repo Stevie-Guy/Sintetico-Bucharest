@@ -1,5 +1,5 @@
 import { apiRequest } from "@/api/client";
-import type { Page } from "@/features/fields/api";
+import type { Page, ReservationDuration } from "@/features/fields/api";
 import type { ReservationStatus } from "@/lib/labels";
 
 // US-07: rezervarea unui interval. Rămâne PENDING până o aprobă sau o respinge administratorul terenului.
@@ -20,7 +20,7 @@ export interface Reservation {
 export async function createReservation(
   token: string,
   fieldId: string,
-  input: { availabilityId: string; expectedVersion: number },
+  input: { date: string; startsAt: string; durationMinutes: ReservationDuration },
 ): Promise<Reservation> {
   const { reservation } = await apiRequest<{ reservation: Reservation }>(`/api/terenuri/${fieldId}/reservations`, {
     method: "POST",
@@ -30,21 +30,30 @@ export async function createReservation(
   return reservation;
 }
 
-function query(params: { page?: number; status?: ReservationStatus }) {
+interface ReservationQuery {
+  page?: number;
+  pageSize?: number;
+  status?: ReservationStatus;
+  date?: string;
+}
+
+function query(params: ReservationQuery) {
   const q = new URLSearchParams();
   if (params.page) q.set("page", String(params.page));
+  if (params.pageSize) q.set("pageSize", String(params.pageSize));
   if (params.status) q.set("status", params.status);
+  if (params.date) q.set("date", params.date);
   return q.toString();
 }
 
-export function listMyReservations(token: string, params: { page?: number; status?: ReservationStatus } = {}) {
+export function listMyReservations(token: string, params: ReservationQuery = {}) {
   return apiRequest<Page & { reservations: Reservation[] }>(`/api/reservations?${query(params)}`, { token });
 }
 
 export function listFieldReservations(
   token: string,
   fieldId: string,
-  params: { page?: number; status?: ReservationStatus } = {},
+  params: ReservationQuery = {},
 ) {
   return apiRequest<Page & { reservations: Reservation[] }>(
     `/api/terenuri/${fieldId}/reservations?${query(params)}`,

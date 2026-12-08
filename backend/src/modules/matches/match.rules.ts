@@ -3,7 +3,8 @@ import { AppError } from "../../errors/app-error";
 import { AgeCategory, calculateAgeCategory } from "../profile/age-category";
 
 const categories: Record<AgeCategory, MatchAgeCategory> = {
-  [AgeCategory.U12]: "U12", [AgeCategory.U15]: "U15", [AgeCategory.U18]: "U18",
+  [AgeCategory.Under12]: "UNDER_12", [AgeCategory.Age12To15]: "AGE_12_15", [AgeCategory.Age15To18]: "AGE_15_18",
+  [AgeCategory.Age18To21]: "AGE_18_21",
   [AgeCategory.Seniori]: "SENIOR", [AgeCategory.Veterani35Plus]: "VETERANS_35_PLUS",
 };
 

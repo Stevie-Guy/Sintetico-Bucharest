@@ -1,8 +1,10 @@
-import { Prisma, type Reservation } from "../../generated/prisma/client";
+import type { Prisma, Reservation } from "../../generated/prisma/client";
 import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
 import { lockField, lockOwnedField } from "../teren/field-lock";
-import { formatTime } from "../teren/schedule.schemas";
+import { rangesOverlap } from "../teren/free-slots";
+import { formatTime, toMinutes } from "../teren/schedule.schemas";
+import { busyRanges, toDbDate } from "../teren/schedule.service";
 import { FIELD_TIME_ZONE, resolveSlotTimes } from "../teren/slot-time";
 import type { CreateReservationInput, ReservationDecision, ReservationQuery } from "./reservation.schemas";
 
@@ -13,40 +15,44 @@ export function presentReservation(reservation: Reservation) {
     startsAt: formatTime(reservation.startsAt), endsAt: formatTime(reservation.endsAt), timeZone: FIELD_TIME_ZONE };
 }
 
+/** Încercarea de a salva o rezervare peste alta activă, respinsă de constrângerea `reservations_no_active_overlap`. */
+function isOverlapViolation(error: unknown): boolean {
+  return JSON.stringify(error, Object.getOwnPropertyNames(error ?? {})).includes("reservations_no_active_overlap");
+}
+
 export async function createReservation(fieldId: string, playerId: string, input: CreateReservationInput) {
+  const date = toDbDate(input.date);
+  const startsAt = toMinutes(input.startsAt);
+  const endsAt = startsAt + input.durationMinutes;
   try {
     return await prisma.$transaction(async (tx) => {
       const field = await lockField(tx, fieldId);
-      const slot = await tx.fieldAvailability.findFirst({ where: { id: input.availabilityId, fieldId } });
-      if (!slot) throw new AppError(404, "INTERVAL_NOT_FOUND", "Intervalul nu există pentru acest teren.");
-      if (slot.version !== input.expectedVersion) {
-        throw new AppError(409, "INTERVAL_CHANGED", "Intervalul a fost modificat. Reîncarcă lista și alege din nou.");
-      }
       const hours = await tx.fieldOperatingHours.findUnique({ where: { fieldId } });
-      if (!hours || slot.startsAt < hours.opensAt || slot.endsAt > hours.closesAt) {
-        throw new AppError(409, "INTERVAL_UNAVAILABLE", "Intervalul nu mai este disponibil în programul terenului.");
+      if (!hours || startsAt < hours.opensAt || endsAt > hours.closesAt) {
+        throw new AppError(409, "INTERVAL_UNAVAILABLE", "Intervalul nu este în programul terenului.");
       }
-      const times = resolveSlotTimes(slot);
+      const times = resolveSlotTimes({ date, startsAt, endsAt });
       if (!times) throw new AppError(400, "INVALID_LOCAL_TIME", "Intervalul conține ore ambigue sau inexistente la schimbarea orei.");
       if (times.startsAtUtc <= new Date()) throw new AppError(409, "INTERVAL_STARTED", "Nu poți rezerva un interval care a început deja.");
-      const occupied = await tx.reservation.findFirst({ where: {
-        fieldId, date: slot.date, status: { in: [...ACTIVE_RESERVATION_STATUSES] },
-        startsAt: { lt: slot.endsAt }, endsAt: { gt: slot.startsAt },
-      } });
-      if (occupied) throw new AppError(409, "INTERVAL_RESERVED", "Intervalul este deja rezervat sau așteaptă aprobarea administratorului.");
-      const reservation = await tx.reservation.create({ data: {
-        fieldId, playerId, availabilityId: slot.id, date: slot.date, startsAt: slot.startsAt, endsAt: slot.endsAt, ...times,
-      } });
+      const busy = await busyRanges(tx, fieldId, date);
+      const requested = { startsAt, endsAt };
+      if (busy.blocks.some((range) => rangesOverlap(requested, range))) {
+        throw new AppError(409, "INTERVAL_UNAVAILABLE", "Terenul este indisponibil în acest interval.");
+      }
+      if (busy.reservations.some((range) => rangesOverlap(requested, range))) {
+        throw new AppError(409, "INTERVAL_RESERVED", "Intervalul se suprapune cu o rezervare aprobată sau în așteptare.");
+      }
+      const reservation = await tx.reservation.create({ data: { fieldId, playerId, date, startsAt, endsAt, ...times } });
       // Rezervarea și notificarea se salvează împreună: niciuna nu poate lipsi la succes.
       await tx.notification.create({ data: {
         recipientId: field.adminId, reservationId: reservation.id, type: "RESERVATION_REQUESTED",
-        message: `Cerere nouă de rezervare: ${slot.date.toISOString().slice(0, 10)}, ${formatTime(slot.startsAt)}–${formatTime(slot.endsAt)}. Este necesară aprobarea ta.`,
+        message: `Cerere nouă de rezervare: ${input.date}, ${formatTime(startsAt)}–${formatTime(endsAt)}. Este necesară aprobarea ta.`,
       } });
       return presentReservation(reservation);
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new AppError(409, "INTERVAL_RESERVED", "Intervalul este deja rezervat sau așteaptă aprobarea administratorului.");
+    if (isOverlapViolation(error)) {
+      throw new AppError(409, "INTERVAL_RESERVED", "Intervalul se suprapune cu o rezervare aprobată sau în așteptare.");
     }
     throw error;
   }

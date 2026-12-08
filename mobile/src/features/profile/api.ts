@@ -20,7 +20,7 @@ export interface PlayerProfile {
   preferredPosition: PlayerPosition | null;
   dominantFoot: DominantFoot | null;
   phoneNumber: string | null;
-  /** „U12”, „U15”, „U18”, „Seniori”, „Veterani 35+” sau null fără dată de naștere. */
+  /** „Sub 12”, „12-15”, „15-18”, „18-21”, „Seniori”, „Veterani 35+” sau null fără dată de naștere. */
   ageCategory: string | null;
   rank: RankStanding;
 }

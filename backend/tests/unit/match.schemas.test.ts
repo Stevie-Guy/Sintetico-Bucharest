@@ -11,7 +11,7 @@ describe("validarea datelor pentru meciuri", () => {
   it("transformă data cu offset în instant UTC", () => {
     expect(createMatchSchema.parse(valid).startsAt).toEqual(new Date("2027-06-05T09:00:00Z"));
   });
-  it.each(["U12", "U15", "U18", "SENIOR", "VETERANS_35_PLUS"])("acceptă categoria %s", (ageCategory) => {
+  it.each(["UNDER_12", "AGE_12_15", "AGE_15_18", "AGE_18_21", "SENIOR", "VETERANS_35_PLUS"])("acceptă categoria %s", (ageCategory) => {
     expect(createMatchSchema.safeParse({ ...valid, ageCategory }).success).toBe(true);
   });
   it.each([
@@ -43,8 +43,8 @@ describe("validarea datelor pentru meciuri", () => {
 describe("filtrele listei de meciuri (US-09)", () => {
   it("acceptă filtrele combinate, iar căutarea goală înseamnă fără căutare", () => {
     expect(matchListQuerySchema.parse({
-      q: "  Tei ", sector: "SECTOR_2", date: "2027-06-05", ageCategory: "U18", occupancy: "ALMOST_FULL", page: "2",
-    })).toEqual({ q: "Tei", sector: "SECTOR_2", date: "2027-06-05", ageCategory: "U18", occupancy: "ALMOST_FULL", page: 2, pageSize: 20 });
+      q: "  Tei ", sector: "SECTOR_2", date: "2027-06-05", ageCategory: "AGE_15_18", occupancy: "ALMOST_FULL", page: "2",
+    })).toEqual({ q: "Tei", sector: "SECTOR_2", date: "2027-06-05", ageCategory: "AGE_15_18", occupancy: "ALMOST_FULL", page: 2, pageSize: 20 });
     expect(matchListQuerySchema.parse({ q: "   " })).toEqual({ q: undefined, page: 1, pageSize: 20 });
     expect(matchListQuerySchema.parse({})).toEqual({ page: 1, pageSize: 20 });
   });
@@ -53,7 +53,7 @@ describe("filtrele listei de meciuri (US-09)", () => {
   });
   it.each([
     { q: "x".repeat(101) }, { q: ["a", "b"] }, { sector: "SECTOR_7" }, { date: "2027-02-29" }, { date: "05.06.2027" },
-    { ageCategory: "Seniori" }, { occupancy: "EMPTY" }, { rank: "1000" }, { pageSize: "101" },
+    { ageCategory: "Seniori" }, { ageCategory: "U18" }, { ageCategory: "18-21" }, { occupancy: "EMPTY" }, { rank: "1000" }, { pageSize: "101" },
   ])("refuză filtrele invalide sau necunoscute %o", (input) => {
     expect(matchListQuerySchema.safeParse(input).success).toBe(false);
   });

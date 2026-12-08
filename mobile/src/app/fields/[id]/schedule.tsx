@@ -21,21 +21,17 @@ import {
 } from "@/components/ui";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
-import {
-  addAvailability,
-  deleteAvailability,
-  getField,
-  getOperatingHours,
-  listAvailability,
-  setOperatingHours,
-} from "@/features/fields/api";
+import { addBlock, deleteBlock, getField, getOperatingHours, listBlocks, setOperatingHours } from "@/features/fields/api";
+import { listFieldReservations } from "@/features/reservations/api";
+import { ReservationStatusBadge } from "@/features/reservations/status-badge";
 import { formatDay, isValidTime, nextDays } from "@/lib/datetime";
 import { errorMessage, useResource } from "@/lib/use-resource";
 import { colors } from "@/theme";
 
 const DAYS = 30;
 
-// US-06: programul zilnic al terenului și intervalele care se pot rezerva. Doar pentru proprietar.
+// US-06: programul zilnic al terenului și intervalele indisponibile. Doar pentru proprietar.
+// În program, tot ce nu e indisponibil sau rezervat e liber: intervalele libere nu se salvează.
 export default function ScheduleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const session = useSession();
@@ -49,10 +45,18 @@ export default function ScheduleScreen() {
     return { field, hours };
   }, [session?.token, id]);
 
-  const intervals = useResource(
-    () => (session ? listAvailability(session.token, id, day) : Promise.resolve([])),
-    [session?.token, id, day],
-  );
+  // Ce ocupă ziua aleasă: intervalele indisponibile și rezervările aprobate sau în așteptare.
+  const intervals = useResource(async () => {
+    if (!session) return { blocks: [], reservations: [] };
+    const [blocks, page] = await Promise.all([
+      listBlocks(session.token, id, day),
+      listFieldReservations(session.token, id, { date: day, pageSize: 100 }),
+    ]);
+    const reservations = page.reservations
+      .filter((r) => r.status !== "REJECTED")
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    return { blocks, reservations };
+  }, [session?.token, id, day]);
 
   // Programul de funcționare
   const [opensAt, setOpensAt] = useState("");
@@ -61,7 +65,7 @@ export default function ScheduleScreen() {
   const [hoursMessage, setHoursMessage] = useState<{ text: string; tone: "success" | "error" } | null>(null);
   const [savingHours, setSavingHours] = useState(false);
 
-  // Interval nou
+  // Interval indisponibil nou
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [intervalErrors, setIntervalErrors] = useState<Record<string, string[]>>({});
@@ -120,7 +124,7 @@ export default function ScheduleScreen() {
 
     setAdding(true);
     try {
-      await addAvailability(token, id, { date: day, startsAt, endsAt });
+      await addBlock(token, id, { date: day, startsAt, endsAt });
       setStartsAt("");
       setEndsAt("");
       intervals.reload();
@@ -132,11 +136,11 @@ export default function ScheduleScreen() {
     }
   }
 
-  async function remove(intervalId: string) {
-    setDeleting(intervalId);
+  async function remove(blockId: string) {
+    setDeleting(blockId);
     setListError(null);
     try {
-      await deleteAvailability(token, id, intervalId);
+      await deleteBlock(token, id, blockId);
       intervals.reload();
     } catch (err) {
       setListError(errorMessage(err));
@@ -170,7 +174,10 @@ export default function ScheduleScreen() {
         {hours ? <Badge label={`${hours.opensAt}–${hours.closesAt}`} tone="success" /> : <Badge label="Nesetat" tone="warning" />}
       </View>
       <Card>
-      <Hint>Același program în fiecare zi, ora României. Intervalele rezervabile trebuie să fie în acest program.</Hint>
+      <Hint>
+        Același program în fiecare zi, ora României. Jucătorii pot rezerva oricând în program, cât timp terenul nu e
+        indisponibil sau deja rezervat.
+      </Hint>
       <View style={uiStyles.buttonsRow}>
         <View style={uiStyles.flex}>
           <TextField
@@ -200,15 +207,15 @@ export default function ScheduleScreen() {
       </Card>
 
       <View style={styles.stepRow}>
-        <Text style={styles.stepTitle}>📅 Intervale rezervabile</Text>
+        <Text style={styles.stepTitle}>🚫 Intervale indisponibile</Text>
       </View>
       {!hours ? (
-        <Notice message="Salvează întâi programul de funcționare, apoi adaugă intervalele." tone="warning" />
+        <Notice message="Salvează întâi programul de funcționare." tone="warning" />
       ) : (
         <View>
           <Hint>
-            Doar intervalele adăugate aici pot fi rezervate; restul timpului e indisponibil. Intervalele deja
-            rezervate sau în așteptare nu mai apar în listă și nu se pot șterge.
+            Marchează orele în care terenul nu se poate rezerva (ex. mentenanță, eveniment privat). Restul programului
+            rămâne liber pentru rezervări.
           </Hint>
           <DayPicker days={days} selected={day} onSelect={setDay} />
 
@@ -216,23 +223,40 @@ export default function ScheduleScreen() {
             <LoadingState />
           ) : intervals.error ? (
             <ErrorState message={intervals.error} onRetry={intervals.reload} />
-          ) : !intervals.data?.length ? (
-            <EmptyState icon="📅" message={`Niciun interval liber ${formatDay(day)}. Adaugă unul mai jos.`} />
+          ) : !intervals.data?.blocks.length && !intervals.data?.reservations.length ? (
+            <EmptyState icon="✅" message={`Terenul e liber toată ziua ${formatDay(day)}, ${hours.opensAt}–${hours.closesAt}.`} />
           ) : (
             <Card>
-              <Text style={styles.listTitle}>Libere {formatDay(day)}</Text>
-              {intervals.data.map((interval, i) => (
-                <View key={interval.id}>
+              <Text style={styles.listTitle}>Ocupat {formatDay(day)}</Text>
+              {intervals.data.blocks.map((block, i) => (
+                <View key={block.id}>
                   {i > 0 && <Divider />}
                   <View style={uiStyles.row}>
-                    <Text style={styles.interval}>
-                      {interval.startsAt}–{interval.endsAt}
-                    </Text>
+                    <View>
+                      <Text style={styles.interval}>
+                        {block.startsAt}–{block.endsAt}
+                      </Text>
+                      <Text style={styles.intervalNote}>Indisponibil</Text>
+                    </View>
                     <LinkButton
-                      label={deleting === interval.id ? "Se șterge…" : "🗑️ Șterge"}
-                      onPress={() => requireProfile("șterge un interval", () => remove(interval.id))}
+                      label={deleting === block.id ? "Se șterge…" : "🗑️ Șterge"}
+                      onPress={() => requireProfile("șterge un interval indisponibil", () => remove(block.id))}
                       danger
                     />
+                  </View>
+                </View>
+              ))}
+              {intervals.data.reservations.map((reservation, i) => (
+                <View key={reservation.id}>
+                  {(i > 0 || intervals.data!.blocks.length > 0) && <Divider />}
+                  <View style={uiStyles.row}>
+                    <View>
+                      <Text style={styles.interval}>
+                        {reservation.startsAt}–{reservation.endsAt}
+                      </Text>
+                      <Text style={styles.intervalNote}>Rezervat de {reservation.player?.name ?? "un jucător"}</Text>
+                    </View>
+                    <ReservationStatusBadge status={reservation.status} />
                   </View>
                 </View>
               ))}
@@ -240,7 +264,7 @@ export default function ScheduleScreen() {
           )}
           <Notice message={listError} tone="error" />
 
-          <SectionTitle>Adaugă interval</SectionTitle>
+          <SectionTitle>Marchează ca indisponibil</SectionTitle>
           <Card>
           <Text style={styles.listTitle}>Pentru {formatDay(day)}</Text>
           <View style={uiStyles.buttonsRow}>
@@ -249,7 +273,7 @@ export default function ScheduleScreen() {
                 label="Început"
                 value={startsAt}
                 onChangeText={setStartsAt}
-                placeholder="18:00"
+                placeholder="12:00"
                 keyboardType="numbers-and-punctuation"
                 maxLength={5}
                 errors={intervalErrors.startsAt}
@@ -260,7 +284,7 @@ export default function ScheduleScreen() {
                 label="Sfârșit"
                 value={endsAt}
                 onChangeText={setEndsAt}
-                placeholder="19:30"
+                placeholder="14:00"
                 keyboardType="numbers-and-punctuation"
                 maxLength={5}
                 errors={intervalErrors.endsAt}
@@ -268,7 +292,7 @@ export default function ScheduleScreen() {
             </View>
           </View>
           <FormError message={intervalError} />
-          <PrimaryButton label="Adaugă intervalul" icon="➕" onPress={() => requireProfile("adăuga un interval", addInterval)} loading={adding} style={styles.cardButton} />
+          <PrimaryButton label="Marchează indisponibil" icon="🚫" onPress={() => requireProfile("marca un interval indisponibil", addInterval)} loading={adding} style={styles.cardButton} />
           </Card>
         </View>
       )}
@@ -282,4 +306,5 @@ const styles = StyleSheet.create({
   cardButton: { marginTop: 18 },
   listTitle: { fontSize: 13, fontWeight: "700", color: colors.textMuted, textTransform: "uppercase", marginBottom: 4 },
   interval: { fontSize: 17, fontWeight: "700", color: colors.text },
+  intervalNote: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
 });

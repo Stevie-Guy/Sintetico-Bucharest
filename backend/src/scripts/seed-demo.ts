@@ -1,6 +1,6 @@
 /**
  * Populează baza de dezvoltare cu date demo pentru prezentare: jucători, administratori de teren,
- * terenuri cu program și intervale, rezervări (în așteptare, aprobate, respinse), notificări și meciuri.
+ * terenuri cu program și intervale indisponibile, rezervări (în așteptare, aprobate, respinse), notificări și meciuri.
  *
  *   cd backend
  *   npm run db:seed
@@ -29,7 +29,7 @@ type DemoUser = {
   phone: string;
   // US-12: punctele de rank înaintea meciurilor demo (implicit INITIAL_RANK, adică 0). Diferențele mari față de
   // media unui meci apar în lobby ca săgeți: la meciul de mâine de la Floreasca, Alexandru ⬆️⬆️ și Ștefan ⬇️;
-  // la meciul U18, Luca ⬆️ și David ⬇️⬇️.
+  // la meciul 15-18, Luca ⬆️ și David ⬇️⬇️.
   rank?: number;
 };
 
@@ -54,7 +54,7 @@ const users: DemoUser[] = [
   { key: "florin.matei", name: "Florin Matei", role: "PLAYER", birth: "1979-09-16", position: "PORTAR", foot: "STANGA", phone: "+40777000109", rank: 150 },
   { key: "catalin.ilie", name: "Cătălin Ilie", role: "PLAYER", birth: "1985-01-22", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40777000110", rank: 100 },
   { key: "sorin.badea", name: "Sorin Badea", role: "PLAYER", birth: "1977-03-09", position: "ATACANT", foot: "DREAPTA", phone: "+40777000111", rank: 1200 },
-  // U18
+  // 15-18
   { key: "luca.preda", name: "Luca Preda", role: "PLAYER", birth: "2010-04-17", position: "ATACANT", foot: "DREAPTA", phone: "+40777000112", rank: 1100 },
   { key: "matei.rusu", name: "Matei Rusu", role: "PLAYER", birth: "2009-08-29", position: "MIJLOCAS", foot: "STANGA", phone: "+40777000113", rank: 900 },
   { key: "david.oprea", name: "David Oprea", role: "PLAYER", birth: "2010-12-01", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000114", rank: 0 },
@@ -71,42 +71,53 @@ const fields: DemoField[] = [
   { key: "drumul-taberei", admin: "maria.dobre", name: "Complex Drumul Taberei", address: "Str. Brașov 25, București", sector: "SECTOR_6", players: 12, opens: 8 * 60, closes: 23 * 60 },
 ];
 
-// Intervalele publicate în fiecare zi (minute de la miezul nopții, ora București).
-const dailySlots = [
-  [10 * 60, 11 * 60 + 30], [17 * 60, 18 * 60 + 30], [18 * 60 + 30, 20 * 60], [20 * 60, 21 * 60 + 30],
+// US-06: intervale indisponibile marcate de administratorii terenurilor (`day` e relativ la ziua de azi).
+const blocks = [
+  { field: "baza-tei", day: 1, startsAt: 12 * 60, endsAt: 14 * 60 },
+  { field: "arena-floreasca", day: 3, startsAt: 9 * 60, endsAt: 12 * 60 },
 ] as const;
-const DAYS_BEFORE = 2;
-const DAYS_AFTER = 7;
 
-type DemoReservation = { field: string; player: string; day: number; slot: number; status: ReservationStatus; read?: boolean };
+// Intervalele libere nu se salvează: aplicația le calculează din program, din intervalele indisponibile
+// și din rezervările active. Rezervările demo folosesc toate duratele (1h, 1h30, 2h, 3h) și ore din 15 în 15 minute.
+type DemoReservation = {
+  field: string; player: string; day: number; at: string; minutes: 60 | 90 | 120 | 180; status: ReservationStatus; read?: boolean;
+};
 
-// `day` e relativ la ziua de azi; `slot` e indexul din dailySlots.
+// `day` e relativ la ziua de azi; `at` e ora de început (ora București).
 const reservations: DemoReservation[] = [
   // Trecute (istoric)
-  { field: "arena-floreasca", player: "andrei.popescu", day: -2, slot: 2, status: "APPROVED", read: true },
-  { field: "tineretului", player: "dan.voicu", day: -1, slot: 3, status: "APPROVED", read: true },
+  { field: "arena-floreasca", player: "andrei.popescu", day: -2, at: "18:30", minutes: 90, status: "APPROVED", read: true },
+  { field: "tineretului", player: "dan.voicu", day: -1, at: "20:00", minutes: 90, status: "APPROVED", read: true },
   // Viitoare, aprobate: pe ele se creează meciurile
-  { field: "arena-floreasca", player: "andrei.popescu", day: 1, slot: 2, status: "APPROVED" },
-  { field: "baza-tei", player: "radu.marin", day: 1, slot: 3, status: "APPROVED", read: true },
-  { field: "tineretului", player: "mihai.stan", day: 2, slot: 1, status: "APPROVED", read: true },
-  { field: "titan-park", player: "dan.voicu", day: 2, slot: 2, status: "APPROVED", read: true },
-  { field: "drumul-taberei", player: "andrei.popescu", day: 3, slot: 3, status: "APPROVED" },
-  { field: "rahova", player: "luca.preda", day: 3, slot: 1, status: "APPROVED", read: true },
-  { field: "arena-floreasca", player: "radu.marin", day: 4, slot: 2, status: "APPROVED", read: true },
-  { field: "baza-tei", player: "george.nistor", day: 5, slot: 0, status: "APPROVED", read: true },
-  { field: "tineretului", player: "florin.matei", day: 6, slot: 2, status: "APPROVED", read: true },
+  { field: "arena-floreasca", player: "andrei.popescu", day: 1, at: "18:30", minutes: 90, status: "APPROVED" },
+  { field: "baza-tei", player: "radu.marin", day: 1, at: "20:00", minutes: 120, status: "APPROVED", read: true },
+  { field: "tineretului", player: "mihai.stan", day: 2, at: "17:00", minutes: 60, status: "APPROVED", read: true },
+  { field: "titan-park", player: "dan.voicu", day: 2, at: "18:45", minutes: 90, status: "APPROVED", read: true },
+  { field: "drumul-taberei", player: "andrei.popescu", day: 3, at: "19:15", minutes: 120, status: "APPROVED" },
+  { field: "rahova", player: "luca.preda", day: 3, at: "17:00", minutes: 60, status: "APPROVED", read: true },
+  { field: "arena-floreasca", player: "radu.marin", day: 4, at: "18:30", minutes: 180, status: "APPROVED", read: true },
+  { field: "baza-tei", player: "george.nistor", day: 5, at: "10:00", minutes: 90, status: "APPROVED", read: true },
+  { field: "tineretului", player: "florin.matei", day: 6, at: "18:15", minutes: 120, status: "APPROVED", read: true },
   // Aprobată, încă fără meci: apare la „Creează meci”
-  { field: "titan-park", player: "andrei.popescu", day: 5, slot: 3, status: "APPROVED" },
+  { field: "titan-park", player: "andrei.popescu", day: 5, at: "20:00", minutes: 90, status: "APPROVED" },
   // În așteptare: apar la administratorul terenului pentru aprobare
-  { field: "arena-floreasca", player: "mihai.stan", day: 2, slot: 3, status: "PENDING" },
-  { field: "baza-tei", player: "andrei.popescu", day: 4, slot: 1, status: "PENDING" },
-  { field: "titan-park", player: "vlad.constantin", day: 3, slot: 2, status: "PENDING" },
-  { field: "rahova", player: "cristi.dumitru", day: 4, slot: 3, status: "PENDING" },
-  { field: "drumul-taberei", player: "bogdan.ene", day: 5, slot: 2, status: "PENDING" },
+  { field: "arena-floreasca", player: "mihai.stan", day: 2, at: "20:00", minutes: 60, status: "PENDING" },
+  { field: "baza-tei", player: "andrei.popescu", day: 4, at: "17:00", minutes: 90, status: "PENDING" },
+  { field: "titan-park", player: "vlad.constantin", day: 3, at: "18:30", minutes: 120, status: "PENDING" },
+  { field: "rahova", player: "cristi.dumitru", day: 4, at: "20:00", minutes: 90, status: "PENDING" },
+  { field: "drumul-taberei", player: "bogdan.ene", day: 5, at: "18:30", minutes: 60, status: "PENDING" },
   // Respinse
-  { field: "tineretului", player: "andrei.popescu", day: 2, slot: 2, status: "REJECTED", read: true },
-  { field: "rahova", player: "stefan.tudor", day: 1, slot: 2, status: "REJECTED" },
+  { field: "tineretului", player: "andrei.popescu", day: 2, at: "18:30", minutes: 90, status: "REJECTED", read: true },
+  { field: "rahova", player: "stefan.tudor", day: 1, at: "18:30", minutes: 90, status: "REJECTED" },
+  // Viitoare, aprobate, pentru meciurile adăugate cu noul mod de rezervare
+  { field: "titan-park", player: "alex.georgescu", day: 1, at: "19:45", minutes: 60, status: "APPROVED", read: true },
+  { field: "rahova", player: "vlad.constantin", day: 2, at: "11:15", minutes: 120, status: "APPROVED", read: true },
+  { field: "drumul-taberei", player: "cristi.dumitru", day: 4, at: "09:30", minutes: 180, status: "APPROVED", read: true },
+  { field: "baza-tei", player: "bogdan.ene", day: 6, at: "21:00", minutes: 120, status: "APPROVED", read: true },
+  { field: "arena-floreasca", player: "matei.rusu", day: 7, at: "16:45", minutes: 90, status: "APPROVED", read: true },
 ];
+
+const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 
 /** US-14: rezultatul unui meci încheiat; participanții care nu sunt în `teamA` formează echipa B. */
 type DemoResult = { scoreA: number; scoreB: number; teamA: string[] };
@@ -125,10 +136,16 @@ const matches: DemoMatch[] = [
   { reservation: 4, category: "SENIOR", maxPlayers: 10, participants: ["mihai.stan", "andrei.popescu", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor", "george.nistor", "darius.lazar", "radu.marin"] },
   { reservation: 5, category: "VETERANS_35_PLUS", participants: ["dan.voicu", "florin.matei", "catalin.ilie"] },
   { reservation: 6, category: "SENIOR", participants: ["andrei.popescu", "george.nistor"] },
-  { reservation: 7, category: "U18", participants: ["luca.preda", "matei.rusu", "david.oprea"] },
+  { reservation: 7, category: "AGE_15_18", participants: ["luca.preda", "matei.rusu", "david.oprea"] },
   { reservation: 8, category: "SENIOR", maxPlayers: 8, participants: ["radu.marin", "mihai.stan", "bogdan.ene", "darius.lazar", "stefan.tudor"] },
   { reservation: 9, category: "SENIOR", participants: ["george.nistor"] },
   { reservation: 10, category: "VETERANS_35_PLUS", participants: ["florin.matei", "dan.voicu", "sorin.badea", "catalin.ilie"] },
+  // Adăugate pentru rezervările cu durată la alegere: 1h, 2h, 3h și 2h seara târziu.
+  { reservation: 19, category: "SENIOR", maxPlayers: 10, participants: ["alex.georgescu", "stefan.tudor", "darius.lazar", "vlad.constantin", "bogdan.ene", "george.nistor", "radu.marin", "mihai.stan", "cristi.dumitru"] },
+  { reservation: 20, category: "SENIOR", maxPlayers: 12, participants: ["vlad.constantin", "andrei.popescu", "darius.lazar"] },
+  { reservation: 21, category: "SENIOR", maxPlayers: 14, participants: ["cristi.dumitru", "george.nistor", "alex.georgescu", "mihai.stan", "radu.marin", "stefan.tudor"] },
+  { reservation: 22, category: "SENIOR", participants: ["bogdan.ene", "andrei.popescu"] },
+  { reservation: 23, category: "AGE_15_18", maxPlayers: 10, participants: ["matei.rusu", "luca.preda", "david.oprea"] },
 ];
 
 const email = (key: string) => `${key}@${DEMO_DOMAIN}`;
@@ -163,7 +180,6 @@ async function main() {
   const today = bucharestToday();
   const fieldIds = new Map<string, string>();
   const fieldAdmins = new Map<string, string>();
-  const slotIds = new Map<string, string>();
   for (const field of fields) {
     const adminId = userIds.get(field.admin)!;
     const created = await prisma.teren.create({ data: {
@@ -172,29 +188,28 @@ async function main() {
     } });
     fieldIds.set(field.key, created.id);
     fieldAdmins.set(field.key, adminId);
-    for (let day = -DAYS_BEFORE; day <= DAYS_AFTER; day++) {
-      for (const [index, [startsAt, endsAt]] of dailySlots.entries()) {
-        if (startsAt < field.opens || endsAt > field.closes) continue;
-        const slot = await prisma.fieldAvailability.create({ data: { fieldId: created.id, date: addDays(today, day), startsAt, endsAt } });
-        slotIds.set(`${field.key}/${day}/${index}`, slot.id);
-      }
-    }
+  }
+  for (const block of blocks) {
+    await prisma.fieldBlock.create({ data: {
+      fieldId: fieldIds.get(block.field)!, date: addDays(today, block.day), startsAt: block.startsAt, endsAt: block.endsAt,
+    } });
   }
 
   const reservationIds: string[] = [];
   for (const [index, item] of reservations.entries()) {
-    const availabilityId = slotIds.get(`${item.field}/${item.day}/${item.slot}`);
-    if (!availabilityId) throw new Error(`Intervalul ${item.field}/${item.day}/${item.slot} nu există.`);
-    const [startsAt, endsAt] = dailySlots[item.slot];
+    const startsAt = toMinutes(item.at);
+    const endsAt = startsAt + item.minutes;
+    const field = fields.find((candidate) => candidate.key === item.field)!;
+    if (startsAt < field.opens || endsAt > field.closes) throw new Error(`Intervalul ${item.field}/${item.day}/${item.at} e în afara programului.`);
     const date = addDays(today, item.day);
     const times = resolveSlotTimes({ date, startsAt, endsAt });
-    if (!times) throw new Error(`Ora intervalului ${item.field}/${item.day}/${item.slot} nu se poate rezolva.`);
+    if (!times) throw new Error(`Ora intervalului ${item.field}/${item.day}/${item.at} nu se poate rezolva.`);
     const createdAt = minutesAgo(60 * 24 * 3 - index * 180);
     const decidedAt = item.status === "PENDING" ? null : new Date(createdAt.getTime() + 90 * 60_000);
     const playerId = userIds.get(item.player)!;
     const label = `${date.toISOString().slice(0, 10)}, ${formatTime(startsAt)}–${formatTime(endsAt)}`;
     const reservation = await prisma.reservation.create({ data: {
-      fieldId: fieldIds.get(item.field)!, playerId, availabilityId, date, startsAt, endsAt, ...times,
+      fieldId: fieldIds.get(item.field)!, playerId, date, startsAt, endsAt, ...times,
       status: item.status, createdAt, decidedAt,
     } });
     reservationIds.push(reservation.id);
@@ -252,7 +267,7 @@ async function main() {
     }
   }
 
-  console.log(`Date demo create: ${users.length} conturi, ${fields.length} terenuri, ${slotIds.size} intervale, ` +
+  console.log(`Date demo create: ${users.length} conturi, ${fields.length} terenuri, ${blocks.length} intervale indisponibile, ` +
     `${reservations.length} rezervări, ${matches.length} meciuri.`);
   console.log(`Parola tuturor conturilor demo: ${DEMO_PASSWORD}`);
   console.log(`  Jucător:              ${email("andrei.popescu")}`);

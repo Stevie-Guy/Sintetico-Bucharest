@@ -22,10 +22,8 @@ const path = (suffix: string) => `/api/terenuri/${fieldId}/${suffix}`;
 const decide = (id: string, status = "APPROVED") => request(app).patch(path(`reservations/${id}`)).set("Authorization", owner.token).send({ status });
 async function reserve(user = player, approved = true): Promise<Booking> {
   const hour = nextHour++;
-  const slot = await request(app).post(path("availability")).set("Authorization", owner.token)
-    .send({ date, startsAt: `${hour}:00`, endsAt: `${hour + 1}:00` }).expect(201);
   const response = await request(app).post(path("reservations")).set("Authorization", user.token)
-    .send({ availabilityId: slot.body.interval.id, expectedVersion: slot.body.interval.version }).expect(201);
+    .send({ date, startsAt: `${String(hour).padStart(2, "0")}:00`, durationMinutes: 60 }).expect(201);
   if (approved) await decide(response.body.reservation.id).expect(200);
   return response.body.reservation;
 }
@@ -351,14 +349,14 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     const first = (await create().expect(201)).body.match;
     const firstDay = date;
     await useSecondField();
-    const second = (await create({ ageCategory: "U18" }, player, await reserve()).expect(201)).body.match;
+    const second = (await create({ ageCategory: "AGE_15_18" }, player, await reserve()).expect(201)).body.match;
     date = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
     const third = (await create({}, player, await reserve()).expect(201)).body.match;
 
     expect(ids(await list(player, "?sector=SECTOR_4").expect(200))).toEqual([second.id, third.id]);
     expect(ids(await list(player, "?sector=SECTOR_4&ageCategory=SENIOR").expect(200))).toEqual([third.id]);
     expect(ids(await list(player, `?date=${firstDay}`).expect(200))).toEqual([first.id, second.id]);
-    expect(ids(await list(player, `?date=${firstDay}&sector=SECTOR_4&ageCategory=U18`).expect(200))).toEqual([second.id]);
+    expect(ids(await list(player, `?date=${firstDay}&sector=SECTOR_4&ageCategory=AGE_15_18`).expect(200))).toEqual([second.id]);
     expect(ids(await list(player, "?q=sincai").expect(200))).toEqual([second.id, third.id]);
     expect(ids(await list(player, `?q=${encodeURIComponent("ȚEPEȘ")}`).expect(200))).toEqual([second.id, third.id]);
     expect(ids(await list(player, `?q=${encodeURIComponent("50%")}`).expect(200))).toEqual([second.id, third.id]);
@@ -368,7 +366,7 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     expect(ids(await list(player, "?q=bucuresti").expect(200))).toEqual([first.id]);
     expect(ids(await list(player, "?q=%20%20").expect(200))).toEqual([first.id, second.id, third.id]);
 
-    const empty = await list(player, "?sector=SECTOR_4&ageCategory=U12").expect(200);
+    const empty = await list(player, "?sector=SECTOR_4&ageCategory=UNDER_12").expect(200);
     expect(empty.body).toEqual({ matches: [], page: 1, pageSize: 20, hasMore: false });
     const paged = await list(player, "?sector=SECTOR_4&pageSize=1").expect(200);
     expect(paged.body).toMatchObject({ hasMore: true });
@@ -393,7 +391,7 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     expect(ids(await list(player, "?occupancy=FREE").expect(200))).toEqual([empty, twoOfTen, threeOfTen, oneOfThree, fourOfFive]);
     expect(ids(await list(player, "?occupancy=ALMOST_FULL").expect(200))).toEqual([oneOfThree, fourOfFive]);
     expect(ids(await list(player, "?occupancy=ALMOST_EMPTY").expect(200))).toEqual([twoOfTen, oneOfThree]);
-    expect(ids(await list(player, "?occupancy=ALMOST_EMPTY&ageCategory=U18").expect(200))).toEqual([]);
+    expect(ids(await list(player, "?occupancy=ALMOST_EMPTY&ageCategory=AGE_15_18").expect(200))).toEqual([]);
   });
 
   it("refuză filtrele invalide cu 400", async () => {

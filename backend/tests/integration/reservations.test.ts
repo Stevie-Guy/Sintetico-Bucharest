@@ -4,12 +4,12 @@ import { createApp } from "../../src/app";
 import { prisma } from "../../src/lib/prisma";
 import type { UserRole } from "../../src/generated/prisma/enums";
 import { generateSessionToken } from "../../src/modules/auth/session-token";
-import { resolveSlotTimes } from "../../src/modules/teren/slot-time";
 
 const app = createApp();
 type Account = { id: string; token: string };
 let owner: Account, otherOwner: Account, player: Account, otherPlayer: Account;
-let fieldId: string, date: string, intervalId: string;
+let fieldId: string, date: string;
+const slot = { startsAt: "12:00", durationMinutes: 60 };
 
 async function account(role: UserRole): Promise<Account> {
   const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", phoneNumber: "+40700000000" } });
@@ -18,15 +18,14 @@ async function account(role: UserRole): Promise<Account> {
   return { id: user.id, token: `Bearer ${session.token}` };
 }
 const path = (suffix: string, field = fieldId) => `/api/terenuri/${field}/${suffix}`;
-const book = (user = player, id = intervalId, version = 1, field = fieldId) => request(app).post(path("reservations", field))
-  .set("Authorization", user.token).send({ availabilityId: id, expectedVersion: version });
+const book = (user = player, changes: object = {}, field = fieldId) => request(app).post(path("reservations", field))
+  .set("Authorization", user.token).send({ date, ...slot, ...changes });
 const decide = (id: string, status = "APPROVED", user = owner, field = fieldId) => request(app).patch(path(`reservations/${id}`, field))
   .set("Authorization", user.token).send({ status });
-const available = (day = date) => request(app).get(path(`availability?date=${day}`)).set("Authorization", player.token);
+const freeStarts = async (duration = 60, day = date): Promise<string[]> =>
+  (await request(app).get(path(`availability?date=${day}&duration=${duration}`)).set("Authorization", player.token).expect(200))
+    .body.slots.map((item: { startsAt: string }) => item.startsAt);
 const inbox = (user = owner, query = "") => request(app).get(`/api/notifications${query}`).set("Authorization", user.token);
-const edit = (changes = {}) => request(app).put(path(`availability/${intervalId}`)).set("Authorization", owner.token)
-  .send({ date, startsAt: "14:00", endsAt: "15:00", ...changes });
-const remove = () => request(app).delete(path(`availability/${intervalId}`)).set("Authorization", owner.token);
 
 beforeEach(async () => {
   await prisma.user.deleteMany();
@@ -34,19 +33,23 @@ beforeEach(async () => {
   player = await account("PLAYER"); otherPlayer = await account("PLAYER");
   date = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
   fieldId = (await prisma.teren.create({ data: { adminId: owner.id, nume: "Test", adresa: "București", sector: "SECTOR_1", numarJucatori: 10 } })).id;
-  await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }).expect(200);
-  const slot = await request(app).post(path("availability")).set("Authorization", owner.token).send({ date, startsAt: "12:00", endsAt: "13:00" }).expect(201);
-  intervalId = slot.body.interval.id;
+  await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "10:00", closesAt: "16:00" }).expect(200);
 });
 afterAll(async () => { await prisma.user.deleteMany(); await prisma.$disconnect(); });
 
-describe("selectarea și rezervarea intervalelor libere", () => {
-  it("rezervă intervalul afișat ca PENDING, îl ascunde și notifică proprietarul", async () => {
-    const slots = await available().expect(200);
-    expect(slots.body.intervals[0]).toMatchObject({ id: intervalId, version: 1, date, startsAt: "12:00", endsAt: "13:00" });
+describe("alegerea duratei și rezervarea unui interval liber", () => {
+  it("rezervă ora aleasă ca PENDING, o scoate din intervalele libere și notifică proprietarul", async () => {
+    expect(await freeStarts()).toContain("12:00");
     const response = await book().expect(201);
-    expect(response.body.reservation).toMatchObject({ fieldId, availabilityId: intervalId, playerId: player.id, status: "PENDING", decidedAt: null });
-    expect((await available().expect(200)).body.intervals).toEqual([]);
+    expect(response.body.reservation).toMatchObject({
+      fieldId, playerId: player.id, status: "PENDING", decidedAt: null, date, startsAt: "12:00", endsAt: "13:00",
+    });
+    expect(response.body.reservation).not.toHaveProperty("availabilityId");
+    const starts = await freeStarts();
+    expect(starts).not.toContain("11:15");
+    expect(starts).not.toContain("12:45");
+    expect(starts).toContain("11:00");
+    expect(starts).toContain("13:00");
     const notifications = await inbox().expect(200);
     expect(notifications.body.unreadCount).toBe(1);
     expect(notifications.body.notifications[0]).toMatchObject({ type: "RESERVATION_REQUESTED", reservationId: response.body.reservation.id });
@@ -54,19 +57,47 @@ describe("selectarea și rezervarea intervalelor libere", () => {
     expect((await book(otherPlayer).expect(409)).body.error.code).toBe("INTERVAL_RESERVED");
   });
 
-  it("o singură cerere câștigă la rezervarea simultană, cu o singură notificare", async () => {
-    const responses = await Promise.all([book(), book(otherPlayer), book(), book(otherPlayer)]);
+  it.each([[60, "13:00"], [90, "13:30"], [120, "14:00"], [180, "15:00"]])(
+    "rezervă %i minute (12:00–%s)", async (durationMinutes, endsAt) => {
+      const { body } = await book(player, { durationMinutes }).expect(201);
+      expect(body.reservation).toMatchObject({ startsAt: "12:00", endsAt });
+    },
+  );
+
+  it("refuză orice suprapunere parțială cu o rezervare activă, dar acceptă intervalele adiacente", async () => {
+    await book(player, { startsAt: "12:00", durationMinutes: 90 }).expect(201);
+    for (const changes of [{ startsAt: "11:00", durationMinutes: 90 }, { startsAt: "13:15", durationMinutes: 60 }, { startsAt: "11:00", durationMinutes: 180 }]) {
+      expect((await book(otherPlayer, changes).expect(409)).body.error.code).toBe("INTERVAL_RESERVED");
+    }
+    await book(otherPlayer, { startsAt: "10:30", durationMinutes: 90 }).expect(201);
+    await book(otherPlayer, { startsAt: "13:30", durationMinutes: 120 }).expect(201);
+  });
+
+  it("nu rezervă peste un interval indisponibil sau în afara programului", async () => {
+    await request(app).post(path("blocks")).set("Authorization", owner.token).send({ date, startsAt: "12:30", endsAt: "13:00" }).expect(201);
+    expect((await book().expect(409)).body.error.code).toBe("INTERVAL_UNAVAILABLE");
+    expect((await book(player, { startsAt: "09:45" }).expect(409)).body.error.code).toBe("INTERVAL_UNAVAILABLE");
+    expect((await book(player, { startsAt: "14:00", durationMinutes: 180 }).expect(409)).body.error.code).toBe("INTERVAL_UNAVAILABLE");
+    await book(player, { startsAt: "13:00", durationMinutes: 180 }).expect(201);
+  });
+
+  it("o singură cerere câștigă la rezervările simultane suprapuse, cu o singură notificare", async () => {
+    const responses = await Promise.all([
+      book(), book(otherPlayer, { startsAt: "12:30" }), book(player, { startsAt: "11:30", durationMinutes: 90 }), book(otherPlayer),
+    ]);
     expect(responses.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
     expect(await prisma.reservation.count()).toBe(1);
     expect(await prisma.notification.count()).toBe(1);
   });
 
-  it("indexul PostgreSQL refuză o a doua rezervare activă chiar la scriere directă", async () => {
+  it("constrângerea PostgreSQL refuză o rezervare activă suprapusă chiar la scriere directă", async () => {
     await book().expect(201);
-    const existing = await prisma.reservation.findFirstOrThrow();
-    const { id, createdAt, ...data } = existing;
-    await expect(prisma.reservation.create({ data: { ...data, playerId: otherPlayer.id } })).rejects.toMatchObject({ code: "P2002" });
-    expect(await prisma.reservation.count()).toBe(1);
+    const { id, createdAt, ...data } = await prisma.reservation.findFirstOrThrow();
+    const shifted = { startsAtUtc: new Date(data.startsAtUtc.getTime() + 30 * 60000), endsAtUtc: new Date(data.endsAtUtc.getTime() + 30 * 60000) };
+    await expect(prisma.reservation.create({ data: { ...data, ...shifted, playerId: otherPlayer.id } })).rejects.toThrow();
+    // Cererile respinse nu ocupă terenul.
+    await prisma.reservation.create({ data: { ...data, ...shifted, playerId: otherPlayer.id, status: "REJECTED", decidedAt: new Date() } });
+    expect(await prisma.reservation.count()).toBe(2);
   });
 
   it("nu creează rezervarea dacă notificarea nu se poate salva", async () => {
@@ -80,55 +111,33 @@ describe("selectarea și rezervarea intervalelor libere", () => {
       log.mockRestore();
       await prisma.$executeRawUnsafe('ALTER TABLE notifications DROP CONSTRAINT test_reject_notification');
     }
-    expect((await available().expect(200)).body.intervals).toHaveLength(1);
+    expect(await freeStarts()).toContain("12:00");
   });
 
-  it("refuză versiunea veche după editarea intervalului", async () => {
-    const updated = await edit().expect(200);
-    expect(updated.body.interval.version).toBe(2);
-    expect((await book().expect(409)).body.error.code).toBe("INTERVAL_CHANGED");
-    await book(player, intervalId, 2).expect(201);
-  });
-
-  it("nu listează și nu rezervă intervale trecute sau ore locale ambigue/inexistente", async () => {
-    for (const values of [
-      { date: new Date(Date.now() - 86400000), startsAt: 720, endsAt: 780 },
-      { date: new Date("2027-03-28T00:00:00Z"), startsAt: 210, endsAt: 240 },
-      { date: new Date("2027-10-31T00:00:00Z"), startsAt: 210, endsAt: 240 },
-    ]) {
-      const day = values.date.toISOString().slice(0, 10);
-      await prisma.fieldAvailability.update({ where: { id: intervalId }, data: { ...values, date: new Date(`${day}T00:00:00Z`) } });
-      expect((await available(day).expect(200)).body.intervals).toEqual([]);
-      expect([400, 409]).toContain((await book()).status);
-    }
+  it("nu rezervă intervale trecute sau ore locale inexistente la schimbarea orei", async () => {
+    await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }).expect(200);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    expect((await book(player, { date: yesterday }).expect(409)).body.error.code).toBe("INTERVAL_STARTED");
+    expect((await book(player, { date: "2027-03-28", startsAt: "03:00" }).expect(400)).body.error.code).toBe("INVALID_LOCAL_TIME");
     expect(await prisma.reservation.count()).toBe(0);
   });
 
-  it("exclude intervalele fără program valid și revalidează la rezervare", async () => {
-    await prisma.fieldOperatingHours.update({ where: { fieldId }, data: { opensAt: 900 } });
-    expect((await available().expect(200)).body.intervals).toEqual([]);
+  it("nu rezervă pe un teren fără program", async () => {
+    await request(app).delete(path("operating-hours")).set("Authorization", owner.token).expect(204);
+    expect(await freeStarts()).toEqual([]);
     expect((await book().expect(409)).body.error.code).toBe("INTERVAL_UNAVAILABLE");
-    await prisma.fieldOperatingHours.delete({ where: { fieldId } });
-    expect((await available().expect(200)).body.intervals).toEqual([]);
-    await book().expect(409);
   });
 
-  it("cere autentificare, rol de jucător, interval și versiune valide", async () => {
+  it("cere autentificare, rol de jucător și date valide", async () => {
     await request(app).post(path("reservations")).send({}).expect(401);
     await book(owner).expect(403);
-    await book(player, randomUUID()).expect(404);
-    await book(player, intervalId, 1, randomUUID()).expect(404);
-    await book(player, "bad-id").expect(400);
-    await book(player, intervalId, 0).expect(400);
-    await request(app).post(path("reservations")).set("Authorization", player.token)
-      .send({ availabilityId: intervalId, expectedVersion: 1, playerId: otherPlayer.id, status: "APPROVED" }).expect(400);
+    await book(player, {}, randomUUID()).expect(404);
+    await book(player, { startsAt: "12:10" }).expect(400);
+    await book(player, { durationMinutes: 45 }).expect(400);
+    await book(player, { availabilityId: randomUUID() }).expect(400);
+    await book(player, { playerId: otherPlayer.id, status: "APPROVED" }).expect(400);
     const organizer = await account("CHAMPIONSHIP_ORGANIZER");
     await book(organizer).expect(201);
-  });
-
-  it("nu rezervă intervalul altui teren folosind ID-ul unui teren valid", async () => {
-    const otherField = await prisma.teren.create({ data: { adminId: owner.id, nume: "Alt teren", adresa: "București", sector: "SECTOR_2", numarJucatori: 10 } });
-    await book(player, intervalId, 1, otherField.id).expect(404);
   });
 });
 
@@ -143,7 +152,7 @@ describe("aprobarea administratorului și notificările", () => {
     expect(approved.body.reservation.status).toBe("APPROVED");
     expect(approved.body.reservation.decidedAt).not.toBeNull();
     expect((await inbox(player).expect(200)).body.notifications[0].type).toBe("RESERVATION_APPROVED");
-    expect((await available().expect(200)).body.intervals).toEqual([]);
+    expect(await freeStarts()).not.toContain("12:00");
     await book(otherPlayer).expect(409);
     await decide(id).expect(200);
     expect(await prisma.notification.count({ where: { recipientId: player.id } })).toBe(1);
@@ -154,7 +163,7 @@ describe("aprobarea administratorului și notificările", () => {
     const { body } = await book().expect(201);
     await decide(body.reservation.id, "REJECTED").expect(200);
     expect((await inbox(player).expect(200)).body.notifications[0].type).toBe("RESERVATION_REJECTED");
-    expect((await available().expect(200)).body.intervals).toHaveLength(1);
+    expect(await freeStarts()).toContain("12:00");
     await book(otherPlayer).expect(201);
     expect(await prisma.reservation.count()).toBe(2);
     await decide(body.reservation.id, "APPROVED").expect(409);
@@ -216,41 +225,7 @@ describe("aprobarea administratorului și notificările", () => {
   });
 });
 
-describe("integrarea rezervărilor cu programul și accesul la liste", () => {
-  it("nu permite editarea/ștergerea unui interval ținut sau aprobat", async () => {
-    const { body } = await book().expect(201);
-    expect((await edit().expect(409)).body.error.code).toBe("INTERVAL_HAS_RESERVATION");
-    await remove().expect(409);
-    await decide(body.reservation.id).expect(200);
-    await edit().expect(409); await remove().expect(409);
-    await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "14:00", closesAt: "23:00" }).expect(409);
-    await request(app).delete(path("operating-hours")).set("Authorization", owner.token).expect(409);
-  });
-
-  it("după respingere intervalul se poate edita/șterge fără a pierde istoricul rezervării", async () => {
-    const { body } = await book().expect(201);
-    await decide(body.reservation.id, "REJECTED").expect(200);
-    await edit().expect(200); await remove().expect(204);
-    const history = await prisma.reservation.findUniqueOrThrow({ where: { id: body.reservation.id } });
-    expect(history.availabilityId).toBeNull(); expect(history.startsAt).toBe(720); expect(history.status).toBe("REJECTED");
-  });
-
-  it("editarea simultană nu poate schimba intervalul unei rezervări reușite", async () => {
-    const responses = await Promise.all([book(), edit()]);
-    expect(responses.filter((r) => r.status < 300)).toHaveLength(1);
-    expect(responses.filter((r) => r.status === 409)).toHaveLength(1);
-    const reservation = await prisma.reservation.findFirst();
-    const current = await prisma.fieldAvailability.findUniqueOrThrow({ where: { id: intervalId } });
-    if (reservation) expect(reservation.startsAt).toBe(current.startsAt);
-  });
-
-  it("ștergerea simultană nu poate șterge o rezervare reușită", async () => {
-    const responses = await Promise.all([book(), remove()]);
-    expect(responses.filter((r) => r.status < 300)).toHaveLength(1);
-    expect(responses.some((r) => r.status === 404 || r.status === 409)).toBe(true);
-    if (await prisma.reservation.count()) expect(await prisma.fieldAvailability.count()).toBe(1);
-  });
-
+describe("accesul la liste", () => {
   it("listează doar rezervările proprii sau ale terenului administrat", async () => {
     const { body } = await book().expect(201);
     const mine = await request(app).get(`/api/reservations?status=PENDING&date=${date}`).set("Authorization", player.token).expect(200);
