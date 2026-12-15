@@ -11,6 +11,7 @@ import {
   EmptyState,
   ErrorState,
   InfoRow,
+  ListItem,
   LoadingState,
   Notice,
   ProgressBar,
@@ -20,7 +21,9 @@ import {
 } from "@/components/ui";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
+import { CONVERSATION_DAYS } from "@/features/chat/api";
 import { cancelMatchParticipation, getMatch, joinMatch, listParticipants, type Match, type Participant } from "@/features/matches/api";
+import { JoinUnavailableButton } from "@/features/matches/join-unavailable-button";
 import { RankGapArrow } from "@/features/matches/rank-gap-arrow";
 import { awaitsResult, resultAction, teamLabel } from "@/features/matches/result";
 import { dayOf, formatDateTime, formatDay, formatTime, relativeDay } from "@/lib/datetime";
@@ -32,7 +35,7 @@ import { colors, radius, shadow } from "@/theme";
 // US-13: rank-ul mediu al meciului și săgețile pentru jucătorii mult peste sau sub medie
 // (punctele fiecăruia nu se afișează în listă; se văd apăsând pe jucător, în `players/[userId]`).
 export default function MatchScreen() {
-  const { id, warning } = useLocalSearchParams<{ id: string; warning?: string }>();
+  const { id } = useLocalSearchParams<{ id: string }>();
   const session = useSession();
   const { requireProfile } = useProfileGate();
   const [joining, setJoining] = useState(false);
@@ -55,7 +58,9 @@ export default function MatchScreen() {
   const participants = data.data?.participants ?? [];
   const joined = participants.some((p) => p.user.id === session.user.id);
   const started = match ? new Date(match.startsAt) <= new Date() : false;
-  const action = match
+  // Până la aprobarea rezervării, meciul îl vede doar creatorul (și administratorii), iar înscrierile sunt închise.
+  const approved = match?.reservationStatus === "APPROVED";
+  const action = match && approved
     ? resultAction(match, { id: session.user.id, activeRole: session.activeRole, isParticipant: joined })
     : { kind: "none" as const };
 
@@ -94,11 +99,21 @@ export default function MatchScreen() {
     }
   }
 
+  // US-18: conversația se șterge la 5 zile după meci; după aceea butonul dispare.
+  const hasConversation =
+    match && session.isPlayer && joined && Date.now() < new Date(match.endsAt).getTime() + CONVERSATION_DAYS * 86_400_000;
+
   const openResult = () => router.push({ pathname: "/matches/[id]/result", params: { id } });
 
   // Acțiunea stă jos, fixată, ca să se vadă fără derulare.
   let footer = null;
-  if (match && action.kind === "submit") {
+  if (match && !approved) {
+    footer = (
+      <FooterStatus
+        text={match.reservationStatus === "REJECTED" ? "Rezervarea a fost respinsă; meciul nu se joacă." : "⏳ Înscrierile se deschid după aprobarea rezervării."}
+      />
+    );
+  } else if (match && action.kind === "submit") {
     footer = (
       <PrimaryButton
         label="Introdu rezultatul"
@@ -130,10 +145,9 @@ export default function MatchScreen() {
           style={styles.footerButton}
         />
       )
-    ) : started ? (
-      <FooterStatus text="Meciul a început; nu mai e posibilă înscrierea." />
-    ) : match.isFull ? (
-      <FooterStatus text="Meciul nu mai are locuri libere." />
+    ) : match.joinBlock && match.joinBlock.code !== "DATE_OF_BIRTH_REQUIRED" ? (
+      // Fără data nașterii, butonul rămâne activ: la apăsare trimite la completarea profilului.
+      <JoinUnavailableButton reason={match.joinBlock.message} style={styles.footerButton} />
     ) : (
       <PrimaryButton label="Înscrie-te la meci" icon="⚽" onPress={() => requireProfile("te înscrie la meci", handleJoin)} loading={joining} style={styles.footerButton} />
     );
@@ -153,7 +167,7 @@ export default function MatchScreen() {
         <View style={styles.cancelBackdrop}>
           <View style={styles.cancelCard} accessibilityRole="alert">
             <Text style={styles.cancelTitle}>Anulezi înscrierea?</Text>
-            <Text style={styles.cancelMessage}>Locul tău va fi eliberat imediat pentru alt jucător.</Text>
+            <Text style={styles.cancelMessage}>Locul tău va fi eliberat imediat pentru alt jucător și nu vei mai avea acces la conversația meciului.</Text>
             <PrimaryButton
               label="Păstrează înscrierea"
               onPress={() => setConfirmingCancellation(false)}
@@ -170,7 +184,6 @@ export default function MatchScreen() {
           </View>
         </View>
       </Modal>
-      <Notice message={warning ?? null} tone="warning" />
       {data.loading && !data.data ? (
         <LoadingState />
       ) : data.error && !data.data ? (
@@ -178,14 +191,27 @@ export default function MatchScreen() {
       ) : match ? (
         <View>
           <View style={styles.titleRow}>
-            <Badge label={matchCategoryLabel(match.ageCategory)} tone="success" />
-            {match.status === "FINISHED" ? (
+            {match.ageCategories.map((c) => (
+              <Badge key={c} label={matchCategoryLabel(c)} tone="success" />
+            ))}
+            {!approved ? (
+              <Badge
+                label={match.reservationStatus === "REJECTED" ? "Rezervare respinsă" : "Așteaptă aprobarea"}
+                tone={match.reservationStatus === "REJECTED" ? "error" : "warning"}
+              />
+            ) : match.status === "FINISHED" ? (
               <Badge label="Finalizat" />
             ) : awaitsResult(match) ? (
               <Badge label="Așteaptă rezultatul" tone="warning" />
             ) : null}
           </View>
           <Title>{match.field.nume}</Title>
+          {match.reservationStatus === "PENDING" && (
+            <Notice
+              message="Cererea de rezervare a ajuns la administratorul terenului. După aprobare, meciul apare în listă și vă puteți înscrie."
+              tone="warning"
+            />
+          )}
 
           {match.result && <ResultCard match={match} />}
 
@@ -204,6 +230,15 @@ export default function MatchScreen() {
               value={match.averageRank === null ? "indisponibil" : countLabel(match.averageRank, "punct", "puncte")}
             />
           </Card>
+
+          {hasConversation && (
+            <ListItem
+              icon="💬"
+              title="Conversația meciului"
+              subtitle="Vorbește cu jucătorii înscriși"
+              onPress={() => router.push({ pathname: "/matches/[id]/chat", params: { id } })}
+            />
+          )}
 
           {!started && (
             <Card>
@@ -230,7 +265,7 @@ export default function MatchScreen() {
             <View>
               <Notice message={result?.text ?? null} tone={result?.tone} />
               {result?.needsProfile && (
-                <SecondaryButton label="Completează profilul" icon="👤" onPress={() => router.push("/profile")} />
+                <SecondaryButton label="Completează profilul" icon="👤" onPress={() => router.push("/account")} />
               )}
             </View>
           )}
@@ -249,7 +284,7 @@ export default function MatchScreen() {
           ) : participants.length === 0 ? (
             <View>
               <SectionTitle>Participanți (0)</SectionTitle>
-              <EmptyState icon="👥" message={started ? "Nu s-a înscris nimeni la acest meci." : "Încă nu s-a înscris nimeni. Fii primul!"} />
+              <EmptyState icon="👥" message={started ? "Nu s-a înscris nimeni la acest meci." : approved ? "Încă nu s-a înscris nimeni. Fii primul!" : "Înscrierile nu sunt deschise."} />
             </View>
           ) : (
             <ParticipantList
@@ -348,7 +383,7 @@ function FooterStatus({ text, tone }: { text: string; tone?: "success" }) {
 }
 
 const styles = StyleSheet.create({
-  titleRow: { flexDirection: "row", gap: 8, marginTop: 4, marginBottom: 6 },
+  titleRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4, marginBottom: 6 },
   placesHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 },
   placesTitle: { fontSize: 16, fontWeight: "700", color: colors.text },
   placesCount: { fontSize: 20, fontWeight: "800", color: colors.primaryPressed },

@@ -15,7 +15,7 @@ fieldReservationRouter.use(requireAuth);
 
 fieldReservationRouter.post("/:id/reservations", requireRole("PLAYER"), requireCompleteProfile, validateBody(createReservationSchema), async (req, res) => {
   const { id } = parseInput(fieldParamsSchema, req.params);
-  res.status(201).json({ reservation: await createReservation(id, getAuth(res).user.id, req.body as CreateReservationInput) });
+  res.status(201).json(await createReservation(id, getAuth(res).user.id, req.body as CreateReservationInput));
 });
 fieldReservationRouter.get("/:id/reservations", requireRole("FIELD_ADMIN"), async (req, res) => {
   const { id } = parseInput(fieldParamsSchema, req.params);

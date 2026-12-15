@@ -95,20 +95,33 @@ export function Hint({ children }: { children: ReactNode }) {
   return <Text style={styles.hint}>{children}</Text>;
 }
 
+/** Apăsare lungă și hover (doar pe web), pentru carduri care arată detalii în plus. */
+type PressExtras = {
+  onLongPress?: () => void;
+  onHoverIn?: () => void;
+  onHoverOut?: () => void;
+};
+
 export function Card({
   children,
   onPress,
   highlighted,
+  onLongPress,
+  onHoverIn,
+  onHoverOut,
 }: {
   children: ReactNode;
   onPress?: () => void;
   highlighted?: boolean;
-}) {
+} & PressExtras) {
   const style = [styles.card, highlighted && styles.cardHighlighted];
   if (!onPress) return <View style={style}>{children}</View>;
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
+      onHoverIn={onHoverIn}
+      onHoverOut={onHoverOut}
       accessibilityRole="button"
       style={({ pressed }) => [...style, pressed && styles.cardPressed]}
     >
@@ -152,6 +165,7 @@ export function ListItem({
   right,
   onPress,
   highlighted,
+  ...extras
 }: {
   icon?: string;
   tone?: Tone;
@@ -160,9 +174,9 @@ export function ListItem({
   right?: ReactNode;
   onPress?: () => void;
   highlighted?: boolean;
-}) {
+} & PressExtras) {
   return (
-    <Card onPress={onPress} highlighted={highlighted}>
+    <Card onPress={onPress} highlighted={highlighted} {...extras}>
       <View style={styles.listItem}>
         {icon ? <IconBubble icon={icon} tone={tone} /> : null}
         <View style={styles.flex}>

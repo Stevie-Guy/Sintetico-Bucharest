@@ -150,3 +150,34 @@ describe("/api/rankings (US-17)", () => {
     }
   });
 });
+
+describe("detaliile jucătorilor din clasament", () => {
+  it("fiecare rând are categoria, poziția preferată și piciorul, fără data nașterii sau contact", async () => {
+    const ana = await account({ name: "Ana", age: 16, points: 1200 });
+    await prisma.user.update({ where: { id: ana.id }, data: { preferredPosition: "ATACANT", dominantFoot: "STANGA", phoneNumber: "+40700000000" } });
+    const response = await request(app).get("/api/rankings").set("Authorization", viewer.token).expect(200);
+    const row = response.body.players.find((p: { id: string }) => p.id === ana.id);
+    expect(row).toMatchObject({ name: "Ana", ageCategory: "AGE_15_18", preferredPosition: "ATACANT", dominantFoot: "STANGA" });
+    expect(JSON.stringify(response.body)).not.toMatch(/dateOfBirth|date_of_birth|phoneNumber|email/);
+  });
+
+  it("profilul public are rank-ul, detaliile și meciurile jucate, fără date de contact", async () => {
+    const ana = await account({ name: "Ana", age: 25, points: 1200 });
+    await prisma.user.update({ where: { id: ana.id }, data: { preferredPosition: "PORTAR", phoneNumber: "+40700000000" } });
+    const { body } = await request(app).get(`/api/rankings/players/${ana.id}`).set("Authorization", viewer.token).expect(200);
+    expect(body.player).toEqual({
+      id: ana.id, name: "Ana", ageCategory: "SENIOR", preferredPosition: "PORTAR", dominantFoot: null,
+      rank: { points: 1200, position: 1 }, matchesPlayed: 0,
+    });
+  });
+
+  it("profilul public: 404 pentru administratorii de teren și id-uri inexistente, 400 pentru id invalid, 401 fără cont", async () => {
+    const field = await account({ name: "Teren", role: "FIELD_ADMIN", age: 40, points: 0 });
+    for (const id of [field.id, randomUUID()]) {
+      const response = await request(app).get(`/api/rankings/players/${id}`).set("Authorization", viewer.token).expect(404);
+      expect(response.body.error.code).toBe("PLAYER_NOT_FOUND");
+    }
+    await request(app).get("/api/rankings/players/bad").set("Authorization", viewer.token).expect(400);
+    await request(app).get(`/api/rankings/players/${field.id}`).expect(401);
+  });
+});

@@ -7,7 +7,7 @@ import { getPlayerProfile, updatePlayerProfile } from "./profile.service";
 
 export const profileRouter = Router();
 
-// Profilul e deschis tuturor rolurilor: numele și telefonul sunt obligatorii pentru orice acțiune.
+// Profilul e deschis tuturor rolurilor: numele, prenumele și telefonul sunt obligatorii pentru orice acțiune.
 profileRouter.use(requireAuth);
 
 profileRouter.get("/", async (_req, res) => {

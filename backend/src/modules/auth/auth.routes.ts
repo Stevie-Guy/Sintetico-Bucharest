@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getAuth, requireAuth } from "../../middleware/require-auth";
+import { disconnectSession } from "../../realtime/realtime";
 import { validateBody } from "../../middleware/validate-body";
 import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from "./auth.schemas";
 import { loginUser, logout, registerUser } from "./auth.service";
@@ -25,6 +26,8 @@ authRouter.get("/me", requireAuth, (_req, res) => {
 
 // US-02: deconectare
 authRouter.post("/logout", requireAuth, async (_req, res) => {
-  await logout(getAuth(res).sessionId);
+  const { sessionId } = getAuth(res);
+  await logout(sessionId);
+  disconnectSession(sessionId);
   res.status(204).end();
 });

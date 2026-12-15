@@ -4,23 +4,23 @@ import { requireCompleteProfile } from "../../middleware/require-complete-profil
 import { requireRole } from "../../middleware/require-role";
 import { validateBody } from "../../middleware/validate-body";
 import { parseInput } from "../../middleware/parse-input";
+import { chatRouter } from "../chat/chat.routes";
 import { AppError } from "../../errors/app-error";
 import {
-  createMatchSchema, endedMatchesQuerySchema, joinMatchSchema, matchIdSchema, matchListQuerySchema, matchPaginationSchema,
+  endedMatchesQuerySchema, joinMatchSchema, matchIdSchema, matchListQuerySchema, matchPaginationSchema,
   matchParticipantParamsSchema,
-  matchResultSchema, type CreateMatchInput, type MatchResultInput,
+  matchResultSchema, type MatchResultInput,
 } from "./match.schemas";
 import {
-  cancelMatchParticipation, correctResult, createMatch, getMatch, getParticipantDetails, joinMatch, listEligibleReservations, listEndedMatches, listMatches, listParticipants,
+  cancelMatchParticipation, correctResult, getMatch, getParticipantDetails, joinMatch, listEndedMatches, listMatches, listParticipants,
   submitResult,
 } from "./match.service";
 
 export const matchRouter = Router();
 matchRouter.use(requireAuth);
+// US-18: conversația meciului.
+matchRouter.use("/:id/conversation", chatRouter);
 
-matchRouter.get("/eligible-reservations", requireRole("PLAYER"), async (req, res) => {
-  res.json(await listEligibleReservations(getAuth(res).user.id, parseInput(matchPaginationSchema, req.query)));
-});
 // US-14: meciurile încheiate; toate (`scope=all`) doar pentru Administrator.
 matchRouter.get("/ended", async (req, res) => {
   const query = parseInput(endedMatchesQuerySchema, req.query);
@@ -31,16 +31,13 @@ matchRouter.get("/ended", async (req, res) => {
 matchRouter.get("/", async (req, res) => {
   res.json(await listMatches(parseInput(matchListQuerySchema, req.query)));
 });
-matchRouter.post("/", requireRole("PLAYER"), requireCompleteProfile, validateBody(createMatchSchema), async (req, res) => {
-  res.status(201).json(await createMatch(getAuth(res).user.id, req.body as CreateMatchInput));
-});
 matchRouter.get("/:id", async (req, res) => {
   const { id } = parseInput(matchIdSchema, req.params);
-  res.json({ match: await getMatch(id) });
+  res.json({ match: await getMatch(id, getAuth(res).user) });
 });
 matchRouter.get("/:id/participants", async (req, res) => {
   const { id } = parseInput(matchIdSchema, req.params);
-  res.json(await listParticipants(id, parseInput(matchPaginationSchema, req.query)));
+  res.json(await listParticipants(id, getAuth(res).user, parseInput(matchPaginationSchema, req.query)));
 });
 // Detaliile unui participant; telefonul doar pentru creatorul meciului și Administrator.
 matchRouter.get("/:id/participants/:userId", async (req, res) => {

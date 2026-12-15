@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { paginationShape } from "../reservations/reservation.schemas";
 import { calendarDate } from "../teren/schedule.schemas";
+import { matchAgeCategorySchema } from "./match-details.schemas";
 import { MATCH_OCCUPANCIES } from "./match.rules";
 
 export const matchPaginationSchema = z.strictObject(paginationShape);
@@ -8,15 +9,6 @@ export const matchIdSchema = z.object({ id: z.uuid() });
 /** Un participant anume al unui meci (`/api/matches/:id/participants/:userId`). */
 export const matchParticipantParamsSchema = z.object({ id: z.uuid(), userId: z.uuid() });
 export const joinMatchSchema = z.strictObject({}).default({});
-export const matchAgeCategorySchema = z.enum(["UNDER_12", "AGE_12_15", "AGE_15_18", "AGE_18_21", "SENIOR", "VETERANS_35_PLUS"]);
-export const createMatchSchema = z.strictObject({
-  reservationId: z.uuid(),
-  // Offset explicit, ca ora să nu depindă de fusul orar al clientului/serverului.
-  startsAt: z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
-  maxPlayers: z.number().int().positive().max(2147483647),
-  ageCategory: matchAgeCategorySchema,
-});
-
 /** US-09: filtrele listei de meciuri; toate sunt opționale și se pot combina. */
 export const matchListQuerySchema = z.strictObject({
   ...paginationShape,
@@ -26,6 +18,7 @@ export const matchListQuerySchema = z.strictObject({
   sector: z.enum(["SECTOR_1", "SECTOR_2", "SECTOR_3", "SECTOR_4", "SECTOR_5", "SECTOR_6"]).optional(),
   // Ziua meciului, în ora României.
   date: calendarDate.optional(),
+  // Meciurile care acceptă această categorie (una dintre categoriile meciului).
   ageCategory: matchAgeCategorySchema.optional(),
   occupancy: z.enum(MATCH_OCCUPANCIES).optional(),
 });
@@ -44,7 +37,6 @@ export const endedMatchesQuerySchema = z.strictObject({
   scope: z.enum(["mine", "all"]).default("mine"),
 });
 
-export type CreateMatchInput = z.infer<typeof createMatchSchema>;
 export type MatchPagination = z.infer<typeof matchPaginationSchema>;
 export type MatchListQuery = z.infer<typeof matchListQuerySchema>;
 export type MatchResultInput = z.infer<typeof matchResultSchema>;

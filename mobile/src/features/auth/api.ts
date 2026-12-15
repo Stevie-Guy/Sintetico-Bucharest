@@ -43,9 +43,19 @@ export interface User {
   email: string;
   role: UserRole;
   createdAt: string;
-  /** Are nume și telefon în profil; fără ele contul poate doar să vadă aplicația. */
+  /** Numele afișat: porecla sau, fără ea, prenumele și numele; null până când sunt completate. */
+  name: string | null;
+  /** Numele din salut: porecla sau, fără ea, doar prenumele. */
+  greetingName: string | null;
+  /** Are nume, prenume și telefon în profil; fără ele contul poate doar să vadă aplicația. */
   profileComplete: boolean;
 }
+
+/** Numele afișat în aplicație, același în orice perspectivă: porecla sau numele din profil ori, fără ele, începutul emailului. */
+export const displayName = (user: User) => user.name ?? user.email.split("@")[0];
+
+/** Numele din „Salut, …!”: porecla sau doar prenumele; fără ele, ca `displayName`. */
+export const greetingName = (user: User) => user.greetingName ?? displayName(user);
 
 export interface RegisterInput {
   email: string;

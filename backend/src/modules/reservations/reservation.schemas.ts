@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { matchDetailsShape } from "../matches/match-details.schemas";
 import { calendarDate, durationSchema, slotStartTime, toMinutes } from "../teren/schedule.schemas";
 
-// US-07: jucătorul alege ziua, ora de început (din 15 în 15 minute) și durata.
+// US-07: jucătorul alege ziua, ora de început (din 15 în 15 minute) și durata, plus detaliile meciului (US-08).
 export const createReservationSchema = z.strictObject({
   date: calendarDate,
   startsAt: slotStartTime,
   durationMinutes: durationSchema,
+  ...matchDetailsShape,
 }).refine((value) => toMinutes(value.startsAt) + value.durationMinutes <= 24 * 60, {
   path: ["durationMinutes"], error: "Rezervarea trebuie să se încheie în aceeași zi.",
 });

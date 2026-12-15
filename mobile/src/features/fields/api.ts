@@ -10,6 +10,8 @@ export interface Field {
   sector: Sector;
   numarJucatori: number;
   adminId: string;
+  /** Administratorul terenului; doar numele, fără date de contact. */
+  admin: { id: string; name: string | null };
 }
 
 export interface FieldInput {

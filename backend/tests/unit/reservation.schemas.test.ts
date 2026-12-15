@@ -1,6 +1,6 @@
 import { createReservationSchema, decisionSchema, reservationQuerySchema } from "../../src/modules/reservations/reservation.schemas";
 
-const valid = { date: "2027-05-20", startsAt: "18:15", durationMinutes: 90 };
+const valid = { date: "2027-05-20", startsAt: "18:15", durationMinutes: 90, maxPlayers: 10, ageCategories: ["SENIOR"] };
 const uuid = "5977cf9a-1c01-47d3-95e3-f8f72d5ec077";
 describe("validare rezervări", () => {
   it.each([60, 90, 120, 180])("acceptă ziua, ora de început și durata de %i minute", (durationMinutes) => {
@@ -17,6 +17,19 @@ describe("validare rezervări", () => {
     { ...valid, endsAt: "20:00" }, { ...valid, playerId: uuid }, { ...valid, status: "APPROVED" },
   ])("respinge date invalide sau câmpuri controlate de server %o", (input) => {
     expect(createReservationSchema.safeParse(input).success).toBe(false);
+  });
+  it.each(["UNDER_12", "AGE_12_15", "AGE_15_18", "AGE_18_21", "SENIOR", "VETERANS_35_PLUS"])("acceptă meciul pentru categoria %s", (category) => {
+    expect(createReservationSchema.safeParse({ ...valid, ageCategories: [category] }).success).toBe(true);
+  });
+  it("acceptă mai multe categorii și elimină duplicatele", () => {
+    expect(createReservationSchema.parse({ ...valid, ageCategories: ["AGE_18_21", "SENIOR", "SENIOR"] }).ageCategories).toEqual(["AGE_18_21", "SENIOR"]);
+  });
+  it.each([
+    { maxPlayers: 0 }, { maxPlayers: -1 }, { maxPlayers: 2.5 }, { maxPlayers: "10" }, { maxPlayers: 2147483648 }, { maxPlayers: undefined },
+    { ageCategories: ["invalid"] }, { ageCategories: undefined }, { ageCategories: [] }, { ageCategories: "SENIOR" },
+    { ageCategory: "SENIOR" }, { creatorId: uuid }, { participantCount: 0 },
+  ])("respinge detaliile invalide ale meciului %o", (changes) => {
+    expect(createReservationSchema.safeParse({ ...valid, ...changes }).success).toBe(false);
   });
   it("acceptă doar deciziile finale, fără schimbare de proprietar", () => {
     expect(decisionSchema.safeParse({ status: "APPROVED" }).success).toBe(true);

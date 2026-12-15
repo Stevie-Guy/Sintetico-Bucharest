@@ -7,32 +7,35 @@ import { generateSessionToken } from "../../src/modules/auth/session-token";
 
 const app = createApp();
 type Account = { id: string; token: string };
-type Booking = { id: string; startsAtUtc: string; endsAtUtc: string };
 let owner: Account, player: Account, otherPlayer: Account;
-let fieldId: string, date: string, booking: Booking, nextHour: number;
+let fieldId: string, date: string, nextHour: number;
 const seniorDob = new Date(`${new Date().getUTCFullYear() - 25}-01-01T00:00:00Z`);
 
 async function account(role: UserRole = "PLAYER", dateOfBirth: Date | null = seniorDob): Promise<Account> {
-  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", phoneNumber: "+40700000000", dateOfBirth } });
+  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", firstName: "Test", lastName: "Test", phoneNumber: "+40700000000", dateOfBirth } });
   const session = generateSessionToken();
   await prisma.session.create({ data: { tokenHash: session.tokenHash, userId: user.id, expiresAt: new Date(Date.now() + 3600000) } });
   return { id: user.id, token: `Bearer ${session.token}` };
 }
 const path = (suffix: string) => `/api/terenuri/${fieldId}/${suffix}`;
 const decide = (id: string, status = "APPROVED") => request(app).patch(path(`reservations/${id}`)).set("Authorization", owner.token).send({ status });
-async function reserve(user = player, approved = true): Promise<Booking> {
-  const hour = nextHour++;
-  const response = await request(app).post(path("reservations")).set("Authorization", user.token)
-    .send({ date, startsAt: `${String(hour).padStart(2, "0")}:00`, durationMinutes: 60 }).expect(201);
-  if (approved) await decide(response.body.reservation.id).expect(200);
-  return response.body.reservation;
-}
-const create = (changes = {}, user = player, selected = booking) => request(app).post("/api/matches").set("Authorization", user.token)
-  .send({ reservationId: selected.id, startsAt: selected.startsAtUtc, maxPlayers: 10, ageCategory: "SENIOR", ...changes });
+/** Cererea de rezervare, pe următoarea oră liberă; creează și meciul. */
+const book = (changes: object = {}, user = player) => request(app).post(path("reservations")).set("Authorization", user.token)
+  .send({ date, startsAt: `${String(nextHour++).padStart(2, "0")}:00`, durationMinutes: 60, maxPlayers: 10, ageCategories: ["SENIOR"], ...changes });
+/** Rezervare aprobată, cu meciul ei așa cum îl vede toată lumea după aprobare. */
+const create = (changes: object = {}, user = player) => ({
+  async expect(status: number) {
+    const response = await book(changes, user).expect(status);
+    if (status === 201) {
+      await decide(response.body.reservation.id).expect(200);
+      response.body.match = (await details(response.body.match.id, user).expect(200)).body.match;
+    }
+    return response;
+  },
+});
 const join = (id: string, user = otherPlayer) => request(app).post(`/api/matches/${id}/participants`).set("Authorization", user.token);
 const cancel = (id: string, user = otherPlayer) => request(app).delete(`/api/matches/${id}/participants`).set("Authorization", user.token);
 const list = (user = player, query = "") => request(app).get(`/api/matches${query}`).set("Authorization", user.token);
-const eligible = (user = player, query = "") => request(app).get(`/api/matches/eligible-reservations${query}`).set("Authorization", user.token);
 const details = (id: string, user = player) => request(app).get(`/api/matches/${id}`).set("Authorization", user.token);
 const participants = (id: string, query = "") => request(app).get(`/api/matches/${id}/participants${query}`).set("Authorization", owner.token);
 
@@ -42,138 +45,104 @@ beforeEach(async () => {
   date = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10); nextHour = 12;
   fieldId = (await prisma.teren.create({ data: { adminId: owner.id, nume: "Teren test", adresa: "București", sector: "SECTOR_1", numarJucatori: 10 } })).id;
   await request(app).put(path("operating-hours")).set("Authorization", owner.token).send({ opensAt: "00:00", closesAt: "24:00" }).expect(200);
-  booking = await reserve();
 });
 afterAll(async () => { await prisma.user.deleteMany(); await prisma.$disconnect(); });
 
-describe("creare meci din rezervare aprobată", () => {
-  it("salvează meciul, derivă terenul și ora finală, fără înscriere automată", async () => {
-    const { body } = await create().expect(201);
+describe("meciul se creează odată cu rezervarea", () => {
+  it("creează meciul pe tot intervalul rezervat, fără înscriere automată", async () => {
+    const { body } = await book().expect(201);
     expect(body.warnings).toEqual([]);
     expect(body.match).toMatchObject({
-      startsAt: booking.startsAtUtc, endsAt: booking.endsAtUtc, maxPlayers: 10, ageCategory: "SENIOR",
+      startsAt: body.reservation.startsAtUtc, endsAt: body.reservation.endsAtUtc, maxPlayers: 10, ageCategories: ["SENIOR"],
       creator: { id: player.id }, field: { id: fieldId, numarJucatori: 10 }, timeZone: "Europe/Bucharest",
-      participantCount: 0, availablePlaces: 10, isFull: false,
+      reservationStatus: "PENDING", participantCount: 0, availablePlaces: 10, isFull: false,
     });
-    expect(await prisma.match.count()).toBe(1);
+    expect((await prisma.match.findFirstOrThrow()).reservationId).toBe(body.reservation.id);
     expect(await prisma.matchParticipant.count()).toBe(0);
     expect(JSON.stringify(body.match)).not.toMatch(/reservationId|playerId|email|phoneNumber|dateOfBirth|passwordHash|tokenHash/);
-    expect((await eligible().expect(200)).body.reservations).toEqual([]);
-    await join(body.match.id, player).expect(201);
   });
 
   it("numărul ales poate depăși recomandarea terenului, cu avertisment", async () => {
-    const { body } = await create({ maxPlayers: 12 }).expect(201);
+    const { body } = await book({ maxPlayers: 12 }).expect(201);
     expect(body.match.maxPlayers).toBe(12);
     expect(body.warnings[0].code).toBe("RECOMMENDED_PLAYERS_DIFFERENT");
   });
 
-  it("două cereri simultane pentru aceeași rezervare creează exact un meci", async () => {
-    const responses = await Promise.all([create(), create(), create()]);
-    expect(responses.map((r) => r.status).sort()).toEqual([201, 409, 409]);
-    expect(responses.filter((r) => r.status === 409).map((r) => r.body.error.code)).toEqual(["RESERVATION_ALREADY_USED", "RESERVATION_ALREADY_USED"]);
-    expect(await prisma.match.count()).toBe(1);
-    const { id, createdAt, ...data } = await prisma.match.findFirstOrThrow();
-    await expect(prisma.match.create({ data })).rejects.toMatchObject({ code: "P2002" });
-  });
-
-  it("același teren poate găzdui alt meci pe o rezervare diferită", async () => {
-    await create().expect(201);
-    const second = await reserve();
-    await create({}, player, second).expect(201);
-    expect(await prisma.match.count()).toBe(2);
-  });
-
-  it("verifică existența și proprietarul rezervării fără a o consuma", async () => {
-    expect((await create({ reservationId: randomUUID() }).expect(404)).body.error.code).toBe("RESERVATION_NOT_FOUND");
-    expect((await create({}, otherPlayer).expect(403)).body.error.code).toBe("RESERVATION_NOT_OWNED");
-    expect(await prisma.match.count()).toBe(0);
-    await create().expect(201);
-  });
-
-  it("nu acceptă rezervări PENDING sau REJECTED; după aprobare poate crea", async () => {
-    const pending = await reserve(player, false);
-    expect((await create({}, player, pending).expect(409)).body.error.code).toBe("RESERVATION_NOT_APPROVED");
-    await decide(pending.id).expect(200);
-    await create({}, player, pending).expect(201);
-    const rejected = await reserve(player, false);
-    await decide(rejected.id, "REJECTED").expect(200);
-    expect((await create({}, player, rejected).expect(409)).body.error.code).toBe("RESERVATION_NOT_APPROVED");
-  });
-
-  it("validează ora viitoare și limitele intervalului rezervat", async () => {
-    for (const startsAt of [new Date(Date.parse(booking.startsAtUtc) - 1).toISOString(), booking.endsAtUtc]) {
-      expect((await create({ startsAt }).expect(400)).body.error.code).toBe("OUTSIDE_RESERVATION");
+  it("validează detaliile meciului; fără ele nu se creează nici rezervarea", async () => {
+    for (const changes of [{ maxPlayers: 0 }, { maxPlayers: "10" }, { maxPlayers: undefined }, { ageCategories: ["bad"] }, { ageCategories: [] },
+      { ageCategories: undefined }, { ageCategory: "SENIOR" }, { creatorId: otherPlayer.id }, { fieldId }]) {
+      nextHour = 12;
+      expect((await book(changes).expect(400)).body.error.code).toBe("VALIDATION_ERROR");
     }
-    expect((await create({ startsAt: new Date(Date.now() - 1000).toISOString() }).expect(400)).body.error.code).toBe("MATCH_IN_PAST");
-    expect(await prisma.match.count()).toBe(0);
-    const later = new Date(Date.parse(booking.startsAtUtc) + 30 * 60000).toISOString();
-    expect((await create({ startsAt: later }).expect(201)).body.match.startsAt).toBe(later);
-  });
-
-  it("respinge rezervările expirate, dar permite restul viitor al uneia începute", async () => {
-    await prisma.reservation.update({ where: { id: booking.id }, data: {
-      startsAtUtc: new Date(Date.now() - 7200000), endsAtUtc: new Date(Date.now() - 3600000),
-    } });
-    expect((await eligible().expect(200)).body.reservations).toEqual([]);
-    await create({ startsAt: new Date(Date.now() + 60000).toISOString() }).expect(400);
-    await prisma.reservation.update({ where: { id: booking.id }, data: { endsAtUtc: new Date(Date.now() + 3600000) } });
-    expect((await eligible().expect(200)).body.reservations).toHaveLength(1);
-    await create({ startsAt: new Date(Date.now() + 60000).toISOString() }).expect(201);
-  });
-
-  it("ora cu offset explicit reprezintă același instant UTC", async () => {
-    const shifted = new Date(Date.parse(booking.startsAtUtc) + 2 * 3600000).toISOString().replace("Z", "+02:00");
-    expect((await create({ startsAt: shifted }).expect(201)).body.match.startsAt).toBe(booking.startsAtUtc);
-  });
-
-  it("validează corpul și nu permite falsificarea creatorului sau a terenului", async () => {
-    for (const changes of [{ maxPlayers: 0 }, { maxPlayers: "10" }, { ageCategory: "bad" }, { reservationId: "bad" }, { creatorId: otherPlayer.id }, { fieldId }, { endsAt: booking.endsAtUtc }]) {
-      expect((await create(changes).expect(400)).body.error.code).toBe("VALIDATION_ERROR");
-    }
+    expect(await prisma.reservation.count()).toBe(0);
     expect(await prisma.match.count()).toBe(0);
   });
 
-  it("o eroare de salvare nu consumă rezervarea", async () => {
+  it("dacă meciul nu se poate salva, nu rămâne nici rezervarea", async () => {
     await prisma.$executeRawUnsafe('ALTER TABLE matches ADD CONSTRAINT test_reject_match CHECK (false) NOT VALID');
     const log = jest.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await create().expect(500);
-      expect(await prisma.match.count()).toBe(0);
+      await book().expect(500);
+      expect(await prisma.reservation.count()).toBe(0);
+      expect(await prisma.notification.count()).toBe(0);
     } finally {
       log.mockRestore();
       await prisma.$executeRawUnsafe('ALTER TABLE matches DROP CONSTRAINT test_reject_match');
     }
-    expect((await eligible().expect(200)).body.reservations).toHaveLength(1);
-    await create().expect(201);
   });
 
-  it("baza refuză capacitatea zero și un interval gol chiar la scriere directă", async () => {
-    const data = { reservationId: booking.id, creatorId: player.id, startsAt: new Date(booking.startsAtUtc), endsAt: new Date(booking.endsAtUtc), maxPlayers: 10, ageCategory: "SENIOR" as const };
-    await expect(prisma.match.create({ data: { ...data, maxPlayers: 0 } })).rejects.toThrow();
-    await expect(prisma.match.create({ data: { ...data, endsAt: data.startsAt } })).rejects.toThrow();
-    expect(await prisma.match.count()).toBe(0);
+  it("nu se mai poate crea un meci separat de rezervare", async () => {
+    await request(app).post("/api/matches").set("Authorization", player.token).send({}).expect(404);
+  });
+
+  it("baza refuză al doilea meci pe o rezervare, capacitatea zero și un interval gol", async () => {
+    await book().expect(201);
+    const { id, createdAt, ...data } = await prisma.match.findFirstOrThrow();
+    await expect(prisma.match.create({ data })).rejects.toMatchObject({ code: "P2002" });
+    await expect(prisma.match.update({ where: { id }, data: { maxPlayers: 0 } })).rejects.toThrow();
+    await expect(prisma.match.update({ where: { id }, data: { endsAt: data.startsAt } })).rejects.toThrow();
   });
 });
 
-describe("selectorul de rezervări și lista de meciuri", () => {
-  it("selectorul listează paginat numai rezervările proprii, aprobate și nefolosite", async () => {
-    const second = await reserve();
-    await reserve(otherPlayer);
-    await reserve(player, false);
-    const rejected = await reserve(player, false); await decide(rejected.id, "REJECTED").expect(200);
-    const first = await eligible(player, "?pageSize=1").expect(200);
-    expect(first.body).toMatchObject({ page: 1, pageSize: 1, hasMore: true });
-    expect(first.body.reservations.map((r: Booking) => r.id)).toEqual([booking.id]);
-    const last = await eligible(player, "?page=2&pageSize=1").expect(200);
-    expect(last.body.hasMore).toBe(false);
-    expect(last.body.reservations.map((r: Booking) => r.id)).toEqual([second.id]);
-    await create().expect(201);
-    expect((await eligible().expect(200)).body.reservations.map((r: Booking) => r.id)).toEqual([second.id]);
-    await eligible(player, "?playerId=forged").expect(400);
-    await eligible(owner).expect(403);
+describe("meciul înainte de aprobarea rezervării", () => {
+  it("până la aprobare îl văd doar creatorul, administratorul terenului și Administratorul; nimeni nu se înscrie", async () => {
+    const { body } = await book().expect(201);
+    const id = body.match.id;
+    const stranger = await account("FIELD_ADMIN");
+    expect((await list().expect(200)).body.matches).toEqual([]);
+    for (const user of [player, owner, await account("ADMIN")]) await details(id, user).expect(200);
+    for (const user of [otherPlayer, stranger]) {
+      await details(id, user).expect(404);
+      await request(app).get(`/api/matches/${id}/participants`).set("Authorization", user.token).expect(404);
+    }
+    for (const user of [player, otherPlayer]) expect((await join(id, user).expect(409)).body.error.code).toBe("RESERVATION_NOT_APPROVED");
+
+    await decide(body.reservation.id).expect(200);
+    expect((await list().expect(200)).body.matches[0]).toMatchObject({ id, reservationStatus: "APPROVED" });
+    await details(id, otherPlayer).expect(200);
+    await join(id).expect(201);
   });
 
+  it("după respingere rămâne legat de rezervare, dar nu devine public și nu apare la meciurile încheiate", async () => {
+    const { body } = await book().expect(201);
+    await decide(body.reservation.id, "REJECTED").expect(200);
+    expect((await list().expect(200)).body.matches).toEqual([]);
+    expect((await details(body.match.id).expect(200)).body.match.reservationStatus).toBe("REJECTED");
+    await details(body.match.id, otherPlayer).expect(404);
+    expect((await join(body.match.id, player).expect(409)).body.error.code).toBe("RESERVATION_NOT_APPROVED");
+    await prisma.match.update({ where: { id: body.match.id }, data: { startsAt: new Date(Date.now() - 7200000), endsAt: new Date(Date.now() - 3600000) } });
+    expect((await request(app).get("/api/matches/ended").set("Authorization", player.token).expect(200)).body.matches).toEqual([]);
+  });
+
+  it("listele de rezervări arată meciul fiecăreia", async () => {
+    const { body } = await book({ maxPlayers: 8, ageCategories: ["SENIOR", "VETERANS_35_PLUS"] }).expect(201);
+    const match = { id: body.match.id, maxPlayers: 8, ageCategories: ["SENIOR", "VETERANS_35_PLUS"] };
+    expect((await request(app).get("/api/reservations").set("Authorization", player.token).expect(200)).body.reservations[0].match).toEqual(match);
+    expect((await request(app).get(path("reservations")).set("Authorization", owner.token).expect(200)).body.reservations[0].match).toEqual(match);
+  });
+});
+
+describe("lista de meciuri", () => {
   it("orice rol autentificat vede imediat meciul și detaliile fără date private", async () => {
     const { body } = await create().expect(201);
     for (const user of [owner, otherPlayer, await account("ADMIN"), await account("CHAMPIONSHIP_ORGANIZER")]) {
@@ -187,7 +156,7 @@ describe("selectorul de rezervări și lista de meciuri", () => {
   it("listează meciurile viitoare în ordine, paginat, inclusiv cele pline", async () => {
     const first = (await create({ maxPlayers: 1 }).expect(201)).body.match;
     await join(first.id).expect(201);
-    const second = (await create({}, player, await reserve()).expect(201)).body.match;
+    const second = (await create({}, player).expect(201)).body.match;
     const page1 = await list(player, "?pageSize=1").expect(200);
     expect(page1.body.hasMore).toBe(true);
     expect(page1.body.matches[0]).toMatchObject({ id: first.id, isFull: true, availablePlaces: 0 });
@@ -201,7 +170,7 @@ describe("selectorul de rezervări și lista de meciuri", () => {
   });
 
   it("validează identificatorii, paginarea și autentificarea pe toate citirile", async () => {
-    for (const url of ["/api/matches", "/api/matches/eligible-reservations", `/api/matches/${randomUUID()}`, `/api/matches/${randomUUID()}/participants`]) {
+    for (const url of ["/api/matches", `/api/matches/${randomUUID()}`, `/api/matches/${randomUUID()}/participants`]) {
       await request(app).get(url).expect(401);
     }
     await list(player, "?pageSize=101").expect(400);
@@ -212,14 +181,11 @@ describe("selectorul de rezervări și lista de meciuri", () => {
     await participants(randomUUID()).expect(404);
   });
 
-  it("crearea cere rol de jucător; organizatorul și ADMIN păstrează regulile de proprietate", async () => {
-    await request(app).post("/api/matches").send({}).expect(401);
-    await create({}, owner).expect(403);
+  it("crearea cere rol de jucător; organizatorul și ADMIN pot rezerva și juca", async () => {
+    await book({}, owner).expect(403);
     for (const role of ["CHAMPIONSHIP_ORGANIZER", "ADMIN"] as const) {
       const user = await account(role);
-      await create({}, user).expect(403);
-      const own = await reserve(user);
-      const created = (await create({}, user, own).expect(201)).body.match;
+      const created = (await create({}, user).expect(201)).body.match;
       await join(created.id, user).expect(201);
     }
   });
@@ -279,13 +245,33 @@ describe("înscrieri și limita locurilor", () => {
   });
 
   it("cere profilul cu data nașterii și categoria potrivită", async () => {
-    const match = (await create({ ageCategory: "VETERANS_35_PLUS" }).expect(201)).body.match;
+    const match = (await create({ ageCategories: ["VETERANS_35_PLUS"] }).expect(201)).body.match;
     expect((await join(match.id).expect(403)).body.error.code).toBe("AGE_CATEGORY_MISMATCH");
     const incomplete = await account("PLAYER", null);
     expect((await join(match.id, incomplete).expect(400)).body.error.code).toBe("DATE_OF_BIRTH_REQUIRED");
     const veteran = await account("PLAYER", new Date("1980-01-01"));
     await join(match.id, veteran).expect(201);
     expect(await prisma.matchParticipant.count()).toBe(1);
+  });
+
+  it("detaliile meciului spun de ce nu se poate înscrie cel care le cere", async () => {
+    const match = (await create({ maxPlayers: 1 }).expect(201)).body.match;
+    const veteran = await account("PLAYER", new Date("1980-01-01"));
+    const block = async (user: Account) => (await details(match.id, user).expect(200)).body.match.joinBlock;
+    expect(await block(otherPlayer)).toBeNull();
+    expect((await block(veteran)).code).toBe("AGE_CATEGORY_MISMATCH");
+    await join(match.id, player).expect(201);
+    expect(await block(otherPlayer)).toEqual({ code: "MATCH_FULL", message: "Meciul nu mai are locuri libere." });
+  });
+
+  it("cu mai multe categorii, se poate înscrie jucătorul din oricare dintre ele", async () => {
+    const match = (await create({ ageCategories: ["SENIOR", "VETERANS_35_PLUS"] }).expect(201)).body.match;
+    expect(match.ageCategories).toEqual(["SENIOR", "VETERANS_35_PLUS"]);
+    await join(match.id).expect(201);
+    await join(match.id, await account("PLAYER", new Date("1980-01-01"))).expect(201);
+    const junior = await account("PLAYER", new Date(`${new Date().getUTCFullYear() - 16}-01-01T00:00:00Z`));
+    expect((await join(match.id, junior).expect(403)).body.error.code).toBe("AGE_CATEGORY_MISMATCH");
+    expect(await prisma.matchParticipant.count()).toBe(2);
   });
 
   it("cere autentificare, rol de jucător și identitate din sesiune", async () => {
@@ -349,9 +335,9 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     const first = (await create().expect(201)).body.match;
     const firstDay = date;
     await useSecondField();
-    const second = (await create({ ageCategory: "AGE_15_18" }, player, await reserve()).expect(201)).body.match;
+    const second = (await create({ ageCategories: ["AGE_15_18"] }, player).expect(201)).body.match;
     date = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
-    const third = (await create({}, player, await reserve()).expect(201)).body.match;
+    const third = (await create({}, player).expect(201)).body.match;
 
     expect(ids(await list(player, "?sector=SECTOR_4").expect(200))).toEqual([second.id, third.id]);
     expect(ids(await list(player, "?sector=SECTOR_4&ageCategory=SENIOR").expect(200))).toEqual([third.id]);
@@ -366,6 +352,12 @@ describe("căutare și filtrare meciuri (US-09)", () => {
     expect(ids(await list(player, "?q=bucuresti").expect(200))).toEqual([first.id]);
     expect(ids(await list(player, "?q=%20%20").expect(200))).toEqual([first.id, second.id, third.id]);
 
+    // Filtrul de categorie găsește și meciurile care au categoria printre altele.
+    const mixed = (await create({ ageCategories: ["AGE_15_18", "AGE_18_21"] }, player).expect(201)).body.match;
+    expect(ids(await list(player, "?sector=SECTOR_4&ageCategory=AGE_18_21").expect(200))).toEqual([mixed.id]);
+    expect(ids(await list(player, `?sector=SECTOR_4&ageCategory=AGE_15_18&date=${date}`).expect(200))).toEqual([mixed.id]);
+    await prisma.match.delete({ where: { id: mixed.id } });
+
     const empty = await list(player, "?sector=SECTOR_4&ageCategory=UNDER_12").expect(200);
     expect(empty.body).toEqual({ matches: [], page: 1, pageSize: 20, hasMore: false });
     const paged = await list(player, "?sector=SECTOR_4&pageSize=1").expect(200);
@@ -376,7 +368,7 @@ describe("căutare și filtrare meciuri (US-09)", () => {
   it("filtrează după ocupare: cu locuri libere, aproape pline (1–2 locuri) și aproape goale (1–2 participanți)", async () => {
     const players = await Promise.all(Array.from({ length: 5 }, () => account()));
     const withPlayers = async (maxPlayers: number, count: number) => {
-      const match = (await create({ maxPlayers }, player, await reserve()).expect(201)).body.match;
+      const match = (await create({ maxPlayers }, player).expect(201)).body.match;
       for (const user of players.slice(0, count)) await join(match.id, user).expect(201);
       return match.id as string;
     };
@@ -477,7 +469,7 @@ describe("rezultatul meciului (US-14)", () => {
   });
 
   it("un meci cu mai puțin de 2 participanți nu poate primi rezultat", async () => {
-    const lonely = (await create({}, player, await reserve()).expect(201)).body.match.id;
+    const lonely = (await create({}, player).expect(201)).body.match.id;
     await join(lonely, otherPlayer).expect(201);
     await endMatch(60000, lonely);
     expect((await submit({ scoreA: 1, scoreB: 0, teamA: [otherPlayer.id], teamB: [] }, player, lonely).expect(409)).body.error.code)
@@ -515,8 +507,8 @@ describe("rezultatul meciului (US-14)", () => {
 
   it("lista meciurilor încheiate: create sau jucate de mine; toate doar pentru Administrator", async () => {
     const outsider = await account();
-    const other = (await create({}, otherPlayer, await reserve(otherPlayer)).expect(201)).body.match.id;
-    const future = (await create({}, player, await reserve()).expect(201)).body.match.id;
+    const other = (await create({}, otherPlayer).expect(201)).body.match.id;
+    const future = (await create({}, player).expect(201)).body.match.id;
     await endMatch(HOUR);
     await endMatch(2 * HOUR, other);
     expect(ids(await ended(player).expect(200))).toEqual([matchId]);

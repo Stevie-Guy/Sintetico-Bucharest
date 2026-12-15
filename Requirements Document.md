@@ -28,14 +28,14 @@ Sintetico permite crearea și alăturarea la meciuri pe categorii de vârstă, o
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CF1  | Utilizatorul își poate crea cont, se poate autentifica și își poate edita profilul (nume, dată de naștere, poziție preferată, picior dominant).                      |
 | CF2  | Categoria de vârstă a utilizatorului se determină automat din data nașterii (Sub 12, 12-15, 15-18, 18-21, Seniori, Veterani 35+).                                                   |
-| CF3  | Utilizatorul poate crea un meci (dată, oră, locație, număr de jucători, categorie de vârstă).                                                                          |
+| CF3  | Utilizatorul poate crea un meci (dată, oră, locație, număr de jucători, una sau mai multe categorii de vârstă).                                                      |
 | CF4  | Utilizatorul poate căuta și filtra meciuri după categorie de vârstă, dată, locație și interval de rank.                                                               |
-| CF5  | Utilizatorul se poate înscrie la un meci și își poate retrage înscrierea. Înscrierea este permisă doar dacă îndeplinește categoria meciului și mai există locuri. |
+| CF5  | Utilizatorul se poate înscrie la un meci și își poate retrage înscrierea. Înscrierea este permisă doar dacă se încadrează în una dintre categoriile meciului și mai există locuri. |
 | CF6  | Sistemul calculează rank-ul mediu al meciului din rank-urile jucătorilor înscriși și îl afișează.                                                                     |
 | CF7  | După finalizarea meciului se introduce rezultatul, iar sistemul actualizează rank-ul fiecărui jucător (vezi regula de calcul).                                            |
 | CF8  | Fiecare utilizator are un rank vizibil în profil.                                                                                                                            |
-| CF9  | Există un leaderboard global al utilizatorilor, filtrabil pe categorie de vârstă, sector Buc.                                                                              |
-| CF10 | Organizatorul poate crea campionate (nume, categorie, perioadă, număr de echipe/participanți, regulament, premii).                                                         |
+| CF9  | Există un leaderboard global al utilizatorilor, filtrabil pe categorie de vârstă, sector Buc. Din leaderboard se pot vedea detaliile unui jucător și profilul lui public. |
+| CF10 | Organizatorul poate crea campionate (nume, una sau mai multe categorii, perioadă, număr de echipe/participanți, regulament, premii).                                                         |
 | CF11 | Utilizatorii se pot înscrie la campionate, iar organizatorul poate programa meciurile din campionat.                                                                         |
 | CF12 | Fiecare campionat are un clasament propriu, actualizat după fiecare meci.                                                                                                    |
 | CF13 | Utilizatorii pot trimite mesaje privat și în conversația unui meci.                                                                                                        |
@@ -176,6 +176,7 @@ Ca **administrator de teren**, vreau să adaug și să editez terenul meu (nume,
 - Terenul apare în aplicație după salvare.
 - Numărul de jucători este doar o **recomandare**, nu o limită strictă.
 - Doar proprietarul terenului îl poate edita.
+- Fiecare teren afișează numele administratorului lui.
 
 **US-06: Program și disponibilitate teren**
 Ca **administrator de teren**, vreau să setez programul și intervalele disponibile, ca jucătorii să rezerve doar când terenul e liber.
@@ -194,7 +195,7 @@ Ca **jucător**, vreau să rezerv un teren pentru un interval orar, ca să am un
 ### Epic: Meciuri
 
 **US-08: Creare meci**
-Ca **jucător**, vreau să creez un meci (teren rezervat, dată, oră, număr de jucători, categorie de vârstă), ca să-mi adun oameni pentru un joc.
+Ca **jucător**, vreau să creez un meci (teren rezervat, dată, oră, număr de jucători, una sau mai multe categorii de vârstă), ca să-mi adun oameni pentru un joc.
 
 - Meciul se creează doar cu un teren rezervat valid.
 - Dacă numărul de jucători diferă de cel recomandat de teren, apare un avertisment, dar meciul se poate crea.
@@ -210,7 +211,7 @@ Ca **jucător**, vreau să caut și să filtrez meciurile după categorie, dată
 **US-10: Înscriere la meci**
 Ca **jucător**, vreau să mă înscriu la un meci, ca să-mi rezerv un loc.
 
-- Înscrierea e permisă doar dacă meciul are locuri libere și categoria mea corespunde.
+- Înscrierea e permisă doar dacă meciul are locuri libere și categoria mea este una dintre categoriile meciului.
 - Nu mă pot înscrie de două ori la același meci.
 - După înscriere apar în lista de participanți.
 
@@ -264,6 +265,7 @@ Ca **jucător**, vreau să văd un leaderboard, filtrabil pe categorie de vârst
 - Clasamentul este ordonat descrescător după rank.
 - Filtrele pe categorie și sector se pot combina.
 - Se încarcă în sub 2 secunde pentru cel puțin 1000 de utilizatori.
+- La trecerea cu mouse-ul peste un jucător (pe telefon, la apăsare lungă) apar câteva detalii despre el, iar un clic (o atingere) îi deschide profilul public.
 
 ### Epic: Comunicare
 
@@ -276,7 +278,7 @@ Ca **jucător**, vreau să scriu mesaje în conversația unui meci, ca să ne co
 ### Epic: Campionate
 
 **US-19: Creare campionat**
-Ca **organizator**, vreau să creez un campionat (nume, categorie, perioadă, număr de participanți, regulament, premii), ca să organizez competiții.
+Ca **organizator**, vreau să creez un campionat (nume, una sau mai multe categorii, perioadă, număr de participanți, regulament, premii), ca să organizez competiții.
 
 - Câmpurile obligatorii sunt validate.
 - Campionatul apare în lista de campionate.
@@ -285,7 +287,7 @@ Ca **organizator**, vreau să creez un campionat (nume, categorie, perioadă, nu
 **US-20: Înscriere la campionat**
 Ca **jucător**, vreau să mă înscriu la un campionat, ca să particip la competiție.
 
-- Înscrierea e permisă doar pentru categoria campionatului și cât timp există locuri.
+- Înscrierea e permisă doar pentru categoriile campionatului și cât timp există locuri.
 - Mă pot retrage înainte de începerea campionatului.
 
 ### De făcut în refinement

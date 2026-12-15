@@ -1,8 +1,9 @@
 import { apiRequest } from "@/api/client";
 import type { Page, ReservationDuration } from "@/features/fields/api";
-import type { ReservationStatus } from "@/lib/labels";
+import type { Match } from "@/features/matches/api";
+import type { MatchAgeCategory, ReservationStatus } from "@/lib/labels";
 
-// US-07: rezervarea unui interval. Rămâne PENDING până o aprobă sau o respinge administratorul terenului.
+// US-07/US-08: rezervarea unui interval și meciul ei, create împreună. Rezervarea rămâne PENDING până o aprobă sau o respinge administratorul terenului.
 
 export interface Reservation {
   id: string;
@@ -15,19 +16,24 @@ export interface Reservation {
   createdAt: string;
   field?: { id: string; nume: string; adresa: string };
   player?: { id: string; name: string | null };
+  /** Meciul rezervării; prezent în liste. */
+  match?: { id: string; maxPlayers: number; ageCategories: MatchAgeCategory[] };
 }
 
-export async function createReservation(
-  token: string,
-  fieldId: string,
-  input: { date: string; startsAt: string; durationMinutes: ReservationDuration },
-): Promise<Reservation> {
-  const { reservation } = await apiRequest<{ reservation: Reservation }>(`/api/terenuri/${fieldId}/reservations`, {
+export interface CreateReservationInput {
+  date: string;
+  startsAt: string;
+  durationMinutes: ReservationDuration;
+  maxPlayers: number;
+  ageCategories: MatchAgeCategory[];
+}
+
+export function createReservation(token: string, fieldId: string, input: CreateReservationInput) {
+  return apiRequest<{ reservation: Reservation; match: Match }>(`/api/terenuri/${fieldId}/reservations`, {
     method: "POST",
     token,
     body: input,
   });
-  return reservation;
 }
 
 interface ReservationQuery {

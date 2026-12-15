@@ -14,7 +14,11 @@ export interface RankStanding {
 export interface PlayerProfile {
   id: string;
   email: string;
+  /** Numele afișat tuturor, calculat de server: porecla sau, fără ea, prenumele și numele. */
   name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  nickname: string | null;
   /** ISO; ziua e în primele 10 caractere. */
   dateOfBirth: string | null;
   preferredPosition: PlayerPosition | null;
@@ -26,7 +30,9 @@ export interface PlayerProfile {
 }
 
 export interface ProfileUpdate {
-  name?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  nickname?: string | null;
   dateOfBirth?: string | null;
   preferredPosition?: PlayerPosition | null;
   dominantFoot?: DominantFoot | null;

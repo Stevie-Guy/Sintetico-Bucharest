@@ -108,7 +108,7 @@ Contul de Administrator nu se poate crea din aplicație. Setează `ADMIN_EMAIL` 
 
 ### Date demo (pentru prezentare)
 
-`npm run db:seed` (în `backend/`) umple baza de dezvoltare cu date demo: 19 conturi, 6 terenuri în toate sectoarele, cu program și două intervale indisponibile, rezervări în toate stările și de toate duratele (1h, 1h30, 2h, 3h), notificări și 14 meciuri viitoare (unul plin, unul pentru veterani și două pentru 15-18). Datele se calculează față de ziua curentă, deci rulează comanda din nou înainte de prezentare. La fiecare rulare, conturile `@demo.sintetico.ro` se șterg și se creează din nou. Celelalte conturi rămân neatinse.
+`npm run db:seed` (în `backend/`) umple baza de dezvoltare cu date demo: 19 conturi, 6 terenuri în toate sectoarele, cu program și două intervale indisponibile, rezervări în toate stările și de toate duratele (1h, 1h30, 2h, 3h), notificări și câte un meci pentru fiecare rezervare, dintre care 15 viitoare și aprobate (unul plin, unul pentru veterani și două pentru 15-18). Datele se calculează față de ziua curentă, deci rulează comanda din nou înainte de prezentare. La fiecare rulare, conturile `@demo.sintetico.ro` se șterg și se creează din nou. Celelalte conturi rămân neatinse.
 
 Toate conturile demo au parola `Sintetico1!`:
 

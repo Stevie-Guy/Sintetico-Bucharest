@@ -2,6 +2,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { env } from "../../config/env";
 import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
+import { buildGreetingName } from "../profile/display-name";
 import { isProfileComplete } from "../profile/profile-completeness";
 import type { LoginInput, RegisterInput } from "./auth.schemas";
 import { hashPassword, verifyPassword } from "./password-hasher";
@@ -40,8 +41,8 @@ export async function registerUser(input: RegisterInput): Promise<PublicUser> {
 
 // ---------- US-02: autentificare ----------
 
-/** Utilizatorul sesiunii: datele publice plus dacă profilul are nume și telefon. */
-export type SessionUser = PublicUser & { profileComplete: boolean };
+/** Utilizatorul sesiunii: datele publice, numele afișat (porecla sau prenumele și numele), cel din salut și dacă profilul e complet. */
+export type SessionUser = PublicUser & { name: string | null; greetingName: string | null; profileComplete: boolean };
 
 export interface LoginResult {
   token: string;
@@ -69,12 +70,21 @@ export async function loginUser(input: LoginInput): Promise<LoginResult> {
   const expiresAt = new Date(Date.now() + env.SESSION_TTL_HOURS * 60 * 60 * 1000);
   await prisma.session.create({ data: { tokenHash, userId: user.id, expiresAt } });
 
-  const { id, email, role, createdAt } = user;
-  return { token, expiresAt, user: { id, email, role, createdAt, profileComplete: isProfileComplete(user) } };
+  const { id, email, role, createdAt, name } = user;
+  return {
+    token,
+    expiresAt,
+    user: {
+      id, email, role, createdAt, name,
+      greetingName: buildGreetingName(user),
+      profileComplete: isProfileComplete(user),
+    },
+  };
 }
 
 export interface AuthContext {
   sessionId: string;
+  expiresAt: Date;
   user: SessionUser;
 }
 
@@ -82,7 +92,7 @@ export interface AuthContext {
 export async function authenticateToken(token: string): Promise<AuthContext> {
   const session = await prisma.session.findUnique({
     where: { tokenHash: hashSessionToken(token) },
-    include: { user: { select: { ...publicUserFields, name: true, phoneNumber: true } } },
+    include: { user: { select: { ...publicUserFields, name: true, firstName: true, lastName: true, nickname: true, phoneNumber: true } } },
   });
 
   if (!session) {
@@ -94,8 +104,10 @@ export async function authenticateToken(token: string): Promise<AuthContext> {
     throw new AppError(401, "SESSION_EXPIRED", "Sesiunea a expirat. Autentifică-te din nou.");
   }
 
-  const { name, phoneNumber, ...user } = session.user;
-  return { sessionId: session.id, user: { ...user, profileComplete: isProfileComplete({ name, phoneNumber }) } };
+  const { name, firstName, lastName, nickname, phoneNumber, ...user } = session.user;
+  const profileComplete = isProfileComplete({ firstName, lastName, phoneNumber });
+  const greetingName = buildGreetingName({ firstName, lastName, nickname });
+  return { sessionId: session.id, expiresAt: session.expiresAt, user: { ...user, name, greetingName, profileComplete } };
 }
 
 /** Deconectare: șterge sesiunea, deci token-ul nu mai poate fi folosit. */

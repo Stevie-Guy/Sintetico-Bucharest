@@ -7,7 +7,7 @@ import { colors } from "@/theme";
 export default function RootLayout() {
   return (
     <AuthProvider>
-      {/* Overlay-ul „Completează-ți profilul” (nume și telefon obligatorii pentru orice acțiune). */}
+      {/* Overlay-ul „Completează-ți profilul” (nume, prenume și telefon obligatorii pentru orice acțiune). */}
       <ProfileGateProvider>
       <StatusBar style="dark" />
       <Stack

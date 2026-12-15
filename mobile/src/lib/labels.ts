@@ -17,6 +17,9 @@ export const matchCategories: { value: MatchAgeCategory; label: string }[] = [
   { value: "VETERANS_35_PLUS", label: "Veterani 35+" },
 ];
 export const matchCategoryLabel = (c: MatchAgeCategory) => matchCategories.find((x) => x.value === c)?.label ?? c;
+/** Mai multe categorii într-un singur text, în ordinea vârstei: „18-21 · Seniori”. */
+export const matchCategoriesLabel = (list: readonly MatchAgeCategory[]) =>
+  matchCategories.filter((x) => list.includes(x.value)).map((x) => x.label).join(" · ");
 
 /** US-09: filtrele de ocupare. „Aproape pline”: 1–2 locuri libere; „aproape goale”: 1–2 participanți. */
 export type MatchOccupancy = "FREE" | "ALMOST_FULL" | "ALMOST_EMPTY";

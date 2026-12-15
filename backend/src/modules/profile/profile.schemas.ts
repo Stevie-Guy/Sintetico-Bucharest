@@ -9,13 +9,24 @@ const dateOfBirthSchema = z
   .nullable()
   .optional();
 
+const requiredNameSchema = (label: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} nu poate fi gol.`)
+    .max(60, `${label} poate avea cel mult 60 de caractere.`)
+    .nullable()
+    .optional();
+
 export const updateProfileSchema = z
   .strictObject({
-    name: z
+    lastName: requiredNameSchema("Numele"),
+    firstName: requiredNameSchema("Prenumele"),
+    nickname: z
       .string()
       .trim()
-      .min(1, "Numele nu poate fi gol.")
-      .max(128, "Numele poate avea cel mult 128 de caractere.")
+      .min(1, "Porecla nu poate fi goală.")
+      .max(30, "Porecla poate avea cel mult 30 de caractere.")
       .nullable()
       .optional(),
     dateOfBirth: dateOfBirthSchema,
