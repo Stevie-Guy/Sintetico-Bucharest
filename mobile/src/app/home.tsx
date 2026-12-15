@@ -1,8 +1,8 @@
 import { Redirect, router, type Href } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Avatar, Hint, ListItem, Notice } from "@/components/ui";
-import { roleLabel } from "@/features/auth/api";
+import { Avatar, Hint, Notice } from "@/components/ui";
+import { displayName, greetingName, roleLabel } from "@/features/auth/api";
 import { useSession } from "@/features/auth/use-session";
 import { useProfileGate } from "@/features/profile/profile-gate";
 import { listNotifications } from "@/features/notifications/api";
@@ -21,9 +21,8 @@ interface MenuItem {
 const playerMenu: MenuItem[] = [
   { icon: "🏆", title: "Clasament", description: "Compară punctele jucătorilor", href: "/leaderboard" },
   { icon: "⚽", title: "Meciuri", description: "Găsește un meci și înscrie-te", href: "/matches" },
-  { icon: "➕", title: "Creează meci", description: "Pe o rezervare aprobată", href: "/matches/new", feature: "crea un meci" },
-  { icon: "🏟️", title: "Terenuri", description: "Rezervă un interval liber", href: "/fields" },
-  { icon: "📅", title: "Rezervările mele", description: "Vezi dacă s-au aprobat", href: "/reservations" },
+  { icon: "🏟️", title: "Terenuri", description: "Rezervă și creează un meci", href: "/fields" },
+  { icon: "📅", title: "Rezervările mele", description: "Meciurile create de tine", href: "/reservations" },
   { icon: "🏅", title: "Campionate", description: "Vezi competițiile active", href: "/championships" as Href },
 ];
 
@@ -64,7 +63,7 @@ export default function HomeScreen() {
       ]
     : menu;
   const unread = notifications.data?.unreadCount ?? 0;
-  const name = session.user.email.split("@")[0];
+  const name = displayName(session.user);
 
   return (
     <View style={styles.root}>
@@ -86,13 +85,14 @@ export default function HomeScreen() {
                   </View>
                 )}
               </Pressable>
+              {/* „Contul meu”: profilul, perspectiva Administratorului și deconectarea. */}
               <Pressable onPress={() => router.push("/account")} accessibilityRole="button" accessibilityLabel="Contul meu">
                 <Avatar name={name} size={40} />
               </Pressable>
             </View>
           </View>
 
-          <Text style={styles.greeting}>Salut, {name}!</Text>
+          <Text style={styles.greeting}>Salut, {greetingName(session.user)}!</Text>
           <View style={styles.rolePill}>
             <Text style={styles.roleText}>{roleLabel(session.activeRole)}</Text>
           </View>
@@ -113,10 +113,10 @@ export default function HomeScreen() {
               <Notice
                 message={
                   <>
-                    <Text style={styles.link} onPress={() => router.push("/profile")} accessibilityRole="link">
+                    <Text style={styles.link} onPress={() => router.push("/account")} accessibilityRole="link">
                       Profilul tău
                     </Text>{" "}
-                    nu e complet. Adaugă numele și numărul de telefon ca să poți folosi aplicația.
+                    nu e complet. Adaugă numele, prenumele și numărul de telefon ca să poți folosi aplicația.
                   </>
                 }
                 tone="warning"
@@ -143,15 +143,6 @@ export default function HomeScreen() {
               </Pressable>
             ))}
           </View>
-
-          {/* Notificările și „Contul meu” se deschid din clopoțelul și bulina din antet. */}
-          <Text style={styles.sectionTitle}>Contul tău</Text>
-          <ListItem
-            icon="👤"
-            title="Profilul meu"
-            subtitle={session.isPlayer ? "Nume, telefon, dată de naștere, poziție, categorie" : "Nume și telefon"}
-            onPress={() => router.push("/profile")}
-          />
         </ScrollView>
       </SafeAreaView>
     </View>

@@ -8,7 +8,7 @@ import { mustCompleteProfile } from "@/features/auth/use-session";
 import { colors, radius, shadow } from "@/theme";
 
 /**
- * Fără nume și telefon în profil, contul poate doar să vadă aplicația. Orice acțiune (rezervare,
+ * Fără nume, prenume și telefon în profil, contul poate doar să vadă aplicația. Orice acțiune (rezervare,
  * creare sau înscriere la meci, teren, program, aprobare) trece prin `requireProfile`: dacă profilul
  * nu e complet, în loc de acțiune apare un overlay care trimite la profil.
  *
@@ -45,7 +45,7 @@ export function ProfileGateProvider({ children }: { children: ReactNode }) {
 
   function goToProfile() {
     close();
-    router.push("/profile");
+    router.push("/account");
   }
 
   return (

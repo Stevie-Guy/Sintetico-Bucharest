@@ -1,9 +1,9 @@
 import { apiRequest } from "@/api/client";
 import type { Page } from "@/features/fields/api";
 import type { RankStanding } from "@/features/profile/api";
-import type { DominantFoot, MatchAgeCategory, MatchOccupancy, PlayerPosition, Sector } from "@/lib/labels";
+import type { DominantFoot, MatchAgeCategory, MatchOccupancy, PlayerPosition, ReservationStatus, Sector } from "@/lib/labels";
 
-// US-08: creare meci. US-09: lista meciurilor viitoare. US-10/US-11: înscriere și anulare. US-14: rezultatul.
+// US-08: meciul se creează odată cu rezervarea (`features/reservations/api.ts`). US-09: lista meciurilor viitoare. US-10/US-11: înscriere și anulare. US-14: rezultatul.
 // US-13: rank-ul mediu al meciului și jucătorii mult peste sau sub medie.
 
 export interface MatchField {
@@ -34,9 +34,12 @@ export interface Match {
   startsAt: string;
   endsAt: string;
   maxPlayers: number;
-  ageCategory: MatchAgeCategory;
+  /** Categoriile de vârstă care se pot înscrie (cel puțin una). */
+  ageCategories: MatchAgeCategory[];
   creator: { id: string; name: string | null };
   field: MatchField;
+  /** Meciul e public și se pot face înscrieri doar cu rezervarea APPROVED; până atunci îl vede creatorul. */
+  reservationStatus: ReservationStatus;
   participantCount: number;
   availablePlaces: number;
   isFull: boolean;
@@ -46,6 +49,14 @@ export interface Match {
   result: MatchResult | null;
   /** ISO UTC: de atunci pot introduce rezultatul și participanții, nu doar creatorul. */
   participantsCanSubmitResultFrom: string;
+}
+
+export interface MatchDetails extends Match {
+  /**
+   * US-10: de ce nu se poate înscrie utilizatorul (meci plin, altă categorie etc.); null dacă se poate.
+   * Nu ține cont dacă e deja înscris sau dacă rezervarea e aprobată.
+   */
+  joinBlock: { code: string; message: string } | null;
 }
 
 /** US-13: afișat ca săgeți în lobby (`RankGapArrow`). */
@@ -74,20 +85,6 @@ export interface ParticipantDetails {
   phoneNumber?: string | null;
 }
 
-export interface EligibleReservation {
-  id: string;
-  startsAtUtc: string;
-  endsAtUtc: string;
-  field: MatchField;
-}
-
-export interface CreateMatchInput {
-  reservationId: string;
-  startsAt: string;
-  maxPlayers: number;
-  ageCategory: MatchAgeCategory;
-}
-
 /** US-09: filtrele listei de meciuri; se aplică în API și se pot combina. */
 export interface MatchFilters {
   /** Text căutat în numele și adresa terenului. */
@@ -95,6 +92,7 @@ export interface MatchFilters {
   sector?: Sector | null;
   /** Ziua meciului, `AAAA-LL-ZZ`. */
   date?: string | null;
+  /** Meciurile care acceptă această categorie (una dintre categoriile lor). */
   ageCategory?: MatchAgeCategory | null;
   occupancy?: MatchOccupancy | null;
 }
@@ -112,8 +110,8 @@ export function listMatches(token: string, filters: MatchFilters = {}, page = 1)
   return apiRequest<Page & { matches: Match[] }>(`/api/matches?${query}`, { token });
 }
 
-export async function getMatch(token: string, id: string): Promise<Match> {
-  const { match } = await apiRequest<{ match: Match }>(`/api/matches/${id}`, { token });
+export async function getMatch(token: string, id: string): Promise<MatchDetails> {
+  const { match } = await apiRequest<{ match: MatchDetails }>(`/api/matches/${id}`, { token });
   return match;
 }
 
@@ -151,21 +149,6 @@ export async function cancelMatchParticipation(token: string, matchId: string): 
     token,
   });
   return match;
-}
-
-export function listEligibleReservations(token: string) {
-  return apiRequest<Page & { reservations: EligibleReservation[] }>(
-    "/api/matches/eligible-reservations?pageSize=100",
-    { token },
-  );
-}
-
-export function createMatch(token: string, input: CreateMatchInput) {
-  return apiRequest<{ match: Match; warnings: { code: string; message: string }[] }>("/api/matches", {
-    method: "POST",
-    token,
-    body: input,
-  });
 }
 
 /** US-14: scorul și împărțirea tuturor participanților în cele două echipe. */

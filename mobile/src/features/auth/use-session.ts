@@ -8,7 +8,7 @@ import type { User, UserRole } from "./api";
  * `isPlayer` include organizatorul (specializare a jucătorului). `activeRole` e perspectiva
  * aleasă de Administrator sau rolul contului.
  *
- * `mustCompleteProfile`: lipsesc numele sau telefonul, deci acțiunile sunt blocate. Se calculează după
+ * `mustCompleteProfile`: lipsesc numele, prenumele sau telefonul, deci acțiunile sunt blocate. Se calculează după
  * perspectivă, nu după rolul contului: Administratorul e scutit doar în perspectiva lui; în perspectiva
  * altui rol vede și pățește exact ce ar vedea acel rol.
  */

@@ -11,9 +11,11 @@
  * Alte conturi (ex. Administratorul creat cu `npm run create-admin`) nu sunt atinse.
  * Nu se rulează pe o bază de producție.
  */
+import { matchCategoryFromBirth } from "../modules/matches/match.rules";
 import type { MatchAgeCategory, ReservationStatus, Sector, UserRole } from "../generated/prisma/enums";
 import { prisma } from "../lib/prisma";
 import { hashPassword } from "../modules/auth/password-hasher";
+import { buildDisplayName } from "../modules/profile/display-name";
 import { INITIAL_RANK, matchRankChanges } from "../modules/rank/rank-formula";
 import { formatTime } from "../modules/teren/schedule.schemas";
 import { FIELD_TIME_ZONE, resolveSlotTimes } from "../modules/teren/slot-time";
@@ -23,9 +25,10 @@ const DEMO_DOMAIN = "demo.sintetico.ro";
 const DEMO_PASSWORD = "Sintetico1!";
 
 type DemoUser = {
-  key: string; name: string; role: UserRole; birth: string;
+  // „Prenume Nume”; porecla, dacă există, se afișează în locul lui.
+  key: string; name: string; nickname?: string; role: UserRole; birth: string;
   position?: "PORTAR" | "FUNDAS" | "MIJLOCAS" | "ATACANT"; foot?: "STANGA" | "DREAPTA" | "AMBIDEXTRU";
-  // Obligatoriu: fără nume și telefon contul nu poate face nicio acțiune în aplicație.
+  // Obligatoriu: fără nume, prenume și telefon contul nu poate face nicio acțiune în aplicație.
   phone: string;
   // US-12: punctele de rank înaintea meciurilor demo (implicit INITIAL_RANK, adică 0). Diferențele mari față de
   // media unui meci apar în lobby ca săgeți: la meciul de mâine de la Floreasca, Alexandru ⬆️⬆️ și Ștefan ⬇️;
@@ -41,7 +44,7 @@ const users: DemoUser[] = [
   { key: "radu.marin", name: "Radu Marin", role: "CHAMPIONSHIP_ORGANIZER", birth: "1990-06-21", position: "MIJLOCAS", foot: "DREAPTA", phone: "+40744300400", rank: 450 },
   // Jucători seniori
   { key: "andrei.popescu", name: "Andrei Popescu", role: "PLAYER", birth: "1998-05-14", position: "ATACANT", foot: "DREAPTA", phone: "+40755400500", rank: 320 },
-  { key: "mihai.stan", name: "Mihai Stan", role: "PLAYER", birth: "2000-11-02", position: "MIJLOCAS", foot: "STANGA", phone: "+40766500600", rank: 240 },
+  { key: "mihai.stan", name: "Mihai Stan", nickname: "Mișu", role: "PLAYER", birth: "2000-11-02", position: "MIJLOCAS", foot: "STANGA", phone: "+40766500600", rank: 240 },
   { key: "alex.georgescu", name: "Alexandru Georgescu", role: "PLAYER", birth: "1996-01-30", position: "FUNDAS", foot: "DREAPTA", phone: "+40777000101", rank: 900 },
   { key: "vlad.constantin", name: "Vlad Constantin", role: "PLAYER", birth: "2001-07-19", position: "PORTAR", foot: "DREAPTA", phone: "+40777000102", rank: 150 },
   { key: "cristi.dumitru", name: "Cristian Dumitru", role: "PLAYER", birth: "1999-04-08", position: "ATACANT", foot: "STANGA", phone: "+40777000103", rank: 210 },
@@ -98,7 +101,7 @@ const reservations: DemoReservation[] = [
   { field: "arena-floreasca", player: "radu.marin", day: 4, at: "18:30", minutes: 180, status: "APPROVED", read: true },
   { field: "baza-tei", player: "george.nistor", day: 5, at: "10:00", minutes: 90, status: "APPROVED", read: true },
   { field: "tineretului", player: "florin.matei", day: 6, at: "18:15", minutes: 120, status: "APPROVED", read: true },
-  // Aprobată, încă fără meci: apare la „Creează meci”
+  // Aprobată, cu un meci la care nu s-a înscris încă nimeni
   { field: "titan-park", player: "andrei.popescu", day: 5, at: "20:00", minutes: 90, status: "APPROVED" },
   // În așteptare: apar la administratorul terenului pentru aprobare
   { field: "arena-floreasca", player: "mihai.stan", day: 2, at: "20:00", minutes: 60, status: "PENDING" },
@@ -121,31 +124,32 @@ const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.
 
 /** US-14: rezultatul unui meci încheiat; participanții care nu sunt în `teamA` formează echipa B. */
 type DemoResult = { scoreA: number; scoreB: number; teamA: string[] };
-type DemoMatch = { reservation: number; category: MatchAgeCategory; maxPlayers?: number; participants: string[]; result?: DemoResult };
+type DemoMatch = { reservation: number; categories: MatchAgeCategory[]; maxPlayers?: number; participants: string[]; result?: DemoResult };
 
-// `reservation` e indexul din lista de mai sus.
+// `reservation` e indexul din lista de mai sus. Rezervările care lipsesc de aici (în așteptare, respinse, fără
+// înscriși) primesc un meci gol, pentru categoria celui care a rezervat: fiecare rezervare are un meci.
 const matches: DemoMatch[] = [
   // Încheiate: primul așteaptă rezultatul (Andrei e creatorul), al doilea e finalizat.
-  { reservation: 0, category: "SENIOR", participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "bogdan.ene", "stefan.tudor"] },
-  { reservation: 1, category: "VETERANS_35_PLUS", participants: ["dan.voicu", "florin.matei", "catalin.ilie", "sorin.badea"],
+  { reservation: 0, categories: ["SENIOR"], participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "bogdan.ene", "stefan.tudor"] },
+  { reservation: 1, categories: ["VETERANS_35_PLUS"], participants: ["dan.voicu", "florin.matei", "catalin.ilie", "sorin.badea"],
     result: { scoreA: 5, scoreB: 3, teamA: ["dan.voicu", "florin.matei"] } },
   // Viitoare
-  { reservation: 2, category: "SENIOR", participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor"] },
-  { reservation: 3, category: "SENIOR", participants: ["radu.marin", "george.nistor", "darius.lazar", "alex.georgescu"] },
+  { reservation: 2, categories: ["SENIOR"], participants: ["andrei.popescu", "mihai.stan", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor"] },
+  { reservation: 3, categories: ["AGE_18_21", "SENIOR"], participants: ["radu.marin", "george.nistor", "darius.lazar", "alex.georgescu"] },
   // Plin: 10 din 10
-  { reservation: 4, category: "SENIOR", maxPlayers: 10, participants: ["mihai.stan", "andrei.popescu", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor", "george.nistor", "darius.lazar", "radu.marin"] },
-  { reservation: 5, category: "VETERANS_35_PLUS", participants: ["dan.voicu", "florin.matei", "catalin.ilie"] },
-  { reservation: 6, category: "SENIOR", participants: ["andrei.popescu", "george.nistor"] },
-  { reservation: 7, category: "AGE_15_18", participants: ["luca.preda", "matei.rusu", "david.oprea"] },
-  { reservation: 8, category: "SENIOR", maxPlayers: 8, participants: ["radu.marin", "mihai.stan", "bogdan.ene", "darius.lazar", "stefan.tudor"] },
-  { reservation: 9, category: "SENIOR", participants: ["george.nistor"] },
-  { reservation: 10, category: "VETERANS_35_PLUS", participants: ["florin.matei", "dan.voicu", "sorin.badea", "catalin.ilie"] },
+  { reservation: 4, categories: ["SENIOR"], maxPlayers: 10, participants: ["mihai.stan", "andrei.popescu", "alex.georgescu", "vlad.constantin", "cristi.dumitru", "bogdan.ene", "stefan.tudor", "george.nistor", "darius.lazar", "radu.marin"] },
+  { reservation: 5, categories: ["VETERANS_35_PLUS"], participants: ["dan.voicu", "florin.matei", "catalin.ilie"] },
+  { reservation: 6, categories: ["SENIOR", "VETERANS_35_PLUS"], participants: ["andrei.popescu", "george.nistor"] },
+  { reservation: 7, categories: ["AGE_15_18"], participants: ["luca.preda", "matei.rusu", "david.oprea"] },
+  { reservation: 8, categories: ["SENIOR"], maxPlayers: 8, participants: ["radu.marin", "mihai.stan", "bogdan.ene", "darius.lazar", "stefan.tudor"] },
+  { reservation: 9, categories: ["SENIOR"], participants: ["george.nistor"] },
+  { reservation: 10, categories: ["VETERANS_35_PLUS"], participants: ["florin.matei", "dan.voicu", "sorin.badea", "catalin.ilie"] },
   // Adăugate pentru rezervările cu durată la alegere: 1h, 2h, 3h și 2h seara târziu.
-  { reservation: 19, category: "SENIOR", maxPlayers: 10, participants: ["alex.georgescu", "stefan.tudor", "darius.lazar", "vlad.constantin", "bogdan.ene", "george.nistor", "radu.marin", "mihai.stan", "cristi.dumitru"] },
-  { reservation: 20, category: "SENIOR", maxPlayers: 12, participants: ["vlad.constantin", "andrei.popescu", "darius.lazar"] },
-  { reservation: 21, category: "SENIOR", maxPlayers: 14, participants: ["cristi.dumitru", "george.nistor", "alex.georgescu", "mihai.stan", "radu.marin", "stefan.tudor"] },
-  { reservation: 22, category: "SENIOR", participants: ["bogdan.ene", "andrei.popescu"] },
-  { reservation: 23, category: "AGE_15_18", maxPlayers: 10, participants: ["matei.rusu", "luca.preda", "david.oprea"] },
+  { reservation: 19, categories: ["SENIOR"], maxPlayers: 10, participants: ["alex.georgescu", "stefan.tudor", "darius.lazar", "vlad.constantin", "bogdan.ene", "george.nistor", "radu.marin", "mihai.stan", "cristi.dumitru"] },
+  { reservation: 20, categories: ["SENIOR"], maxPlayers: 12, participants: ["vlad.constantin", "andrei.popescu", "darius.lazar"] },
+  { reservation: 21, categories: ["SENIOR"], maxPlayers: 14, participants: ["cristi.dumitru", "george.nistor", "alex.georgescu", "mihai.stan", "radu.marin", "stefan.tudor"] },
+  { reservation: 22, categories: ["SENIOR"], participants: ["bogdan.ene", "andrei.popescu"] },
+  { reservation: 23, categories: ["AGE_15_18"], maxPlayers: 10, participants: ["matei.rusu", "luca.preda", "david.oprea"] },
 ];
 
 /**
@@ -211,8 +215,10 @@ async function main() {
   const passwordHash = await hashPassword(DEMO_PASSWORD);
   const userIds = new Map<string, string>();
   for (const user of users) {
+    const [firstName, lastName] = user.name.split(" ");
+    const names = { firstName, lastName, nickname: user.nickname ?? null };
     const created = await prisma.user.create({ data: {
-      email: email(user.key), passwordHash, role: user.role, name: user.name,
+      email: email(user.key), passwordHash, role: user.role, ...names, name: buildDisplayName(names),
       dateOfBirth: new Date(`${user.birth}T00:00:00.000Z`),
       preferredPosition: user.position, dominantFoot: user.foot, phoneNumber: user.phone,
       rankPoints: user.rank ?? INITIAL_RANK,
@@ -274,7 +280,12 @@ async function main() {
     }
   }
 
-  for (const item of matches) {
+  const withMatch = new Set(matches.map((item) => item.reservation));
+  const allMatches: DemoMatch[] = [...matches, ...reservations.flatMap((item, index): DemoMatch[] => withMatch.has(index) ? [] : [{
+    reservation: index, participants: [],
+    categories: [matchCategoryFromBirth(new Date(`${users.find((user) => user.key === item.player)!.birth}T00:00:00.000Z`))],
+  }])];
+  for (const item of allMatches) {
     const reservation = reservations[item.reservation];
     const field = fields.find((candidate) => candidate.key === reservation.field)!;
     const record = await prisma.reservation.findUniqueOrThrow({ where: { id: reservationIds[item.reservation] } });
@@ -283,11 +294,12 @@ async function main() {
     const joinedBase = Math.min(Date.now(), record.startsAtUtc.getTime());
     const created = await prisma.match.create({ data: {
       reservationId: record.id, creatorId: record.playerId, startsAt: record.startsAtUtc, endsAt: record.endsAtUtc,
-      maxPlayers: item.maxPlayers ?? field.players, ageCategory: item.category,
+      maxPlayers: item.maxPlayers ?? field.players, ageCategories: item.categories,
       ...(result && {
         status: "FINISHED", scoreA: result.scoreA, scoreB: result.scoreB,
         resultSubmittedById: record.playerId, resultSubmittedAt: new Date(record.endsAtUtc.getTime() + 30 * 60_000),
       }),
+      conversation: { create: {} },
       participants: { create: item.participants.map((key, order) => ({
         userId: userIds.get(key)!, joinedAt: new Date(joinedBase - (600 - order * 30) * 60_000),
         team: result ? (result.teamA.includes(key) ? "A" : "B") : null,
@@ -319,7 +331,7 @@ async function main() {
   }
 
   console.log(`Date demo create: ${users.length} conturi, ${fields.length} terenuri, ${blocks.length} intervale indisponibile, ` +
-    `${reservations.length} rezervări, ${matches.length} meciuri, ${championships.length} campionate.`);
+    `${reservations.length} rezervări, ${allMatches.length} meciuri, ${championships.length} campionate.`);
   console.log(`Parola tuturor conturilor demo: ${DEMO_PASSWORD}`);
   console.log(`  Jucător:              ${email("andrei.popescu")}`);
   console.log(`  Administrator teren:  ${email("ion.ionescu")}`);

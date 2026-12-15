@@ -2,6 +2,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../lib/prisma";
 import { getRankStanding } from "../rank/rank.service";
 import { calculateAgeCategory, type AgeCategory } from "./age-category";
+import { buildDisplayName } from "./display-name";
 import type { UpdateProfileInput } from "./profile.schemas";
 
 export const playerProfileFields = {
@@ -9,6 +10,9 @@ export const playerProfileFields = {
   email: true,
   role: true,
   name: true,
+  firstName: true,
+  lastName: true,
+  nickname: true,
   dateOfBirth: true,
   preferredPosition: true,
   dominantFoot: true,
@@ -43,21 +47,29 @@ export async function getPlayerProfile(userId: string): Promise<PlayerProfile | 
 }
 
 export async function updatePlayerProfile(userId: string, input: UpdateProfileInput): Promise<PlayerProfile> {
-  const profile = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      name: input.name,
-      dateOfBirth:
-        input.dateOfBirth === undefined
-          ? undefined
-          : input.dateOfBirth === null
-            ? null
-            : new Date(`${input.dateOfBirth}T00:00:00.000Z`),
-      preferredPosition: input.preferredPosition,
-      dominantFoot: input.dominantFoot,
-      phoneNumber: input.phoneNumber,
-    },
-    select: playerProfileFields,
+  // Numele afișat depinde și de câmpurile netrimise, deci se calculează din rândul actualizat, în aceeași tranzacție.
+  const profile = await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id: userId },
+      data: {
+        firstName: input.firstName,
+        lastName: input.lastName,
+        nickname: input.nickname,
+        dateOfBirth:
+          input.dateOfBirth === undefined
+            ? undefined
+            : input.dateOfBirth === null
+              ? null
+              : new Date(`${input.dateOfBirth}T00:00:00.000Z`),
+        preferredPosition: input.preferredPosition,
+        dominantFoot: input.dominantFoot,
+        phoneNumber: input.phoneNumber,
+      },
+      select: playerProfileFields,
+    });
+    const name = buildDisplayName(updated);
+    if (name === updated.name) return updated;
+    return tx.user.update({ where: { id: userId }, data: { name }, select: playerProfileFields });
   });
   return presentProfile(profile);
 }

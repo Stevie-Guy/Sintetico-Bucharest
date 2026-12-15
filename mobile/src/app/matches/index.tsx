@@ -23,7 +23,7 @@ import { getProfile } from "@/features/profile/api";
 import { dateParts, dayOf, formatTime, relativeDay } from "@/lib/datetime";
 import {
   matchCategories,
-  matchCategoryLabel,
+  matchCategoriesLabel,
   matchOccupancies,
   profileCategoryToMatch,
   sectorLabel,
@@ -134,7 +134,7 @@ export default function MatchesScreen() {
       refreshing={false}
       footer={
         session.isPlayer ? (
-          <PrimaryButton label="Creează meci" icon="➕" onPress={() => requireProfile("crea un meci", () => router.push("/matches/new"))} style={styles.footerButton} />
+          <PrimaryButton label="Creează meci" icon="➕" onPress={() => requireProfile("crea un meci", () => router.push("/fields"))} style={styles.footerButton} />
         ) : undefined
       }
     >
@@ -266,7 +266,7 @@ function MatchCard({ match: m }: { match: Match }) {
             <Text style={styles.cardTitle} numberOfLines={1}>
               {m.field.nume}
             </Text>
-            <Badge label={matchCategoryLabel(m.ageCategory)} />
+            <Badge label={matchCategoriesLabel(m.ageCategories)} />
           </View>
           <Text style={styles.cardTime}>
             🕒 {relativeDay(day)}, {formatTime(m.startsAt)}–{formatTime(m.endsAt)}

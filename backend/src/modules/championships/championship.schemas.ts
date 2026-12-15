@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { matchAgeCategorySchema } from "../matches/match.schemas";
+import { matchAgeCategorySchema } from "../matches/match-details.schemas";
 import { calendarDate } from "../teren/schedule.schemas";
 
 export const championshipIdSchema = z.object({ id: z.uuid() });

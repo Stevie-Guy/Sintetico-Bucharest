@@ -1,6 +1,8 @@
 import { Prisma } from "../../generated/prisma/client";
-import type { UserRole } from "../../generated/prisma/enums";
+import type { DominantFoot, MatchAgeCategory, PlayerPosition, UserRole } from "../../generated/prisma/enums";
+import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
+import { matchCategoryFromBirth } from "../matches/match.rules";
 import { matchAverage, matchRankChanges, rankGap, type RankGap } from "./rank-formula";
 import type { LeaderboardAgeCategory, LeaderboardQuery } from "./rank.schemas";
 
@@ -40,7 +42,22 @@ type LeaderboardRow = {
   points: number;
   position: number;
   globalPosition: number;
+  preferredPosition: PlayerPosition | null;
+  dominantFoot: DominantFoot | null;
+  dateOfBirth: Date | null;
 };
+
+/**
+ * Detaliile publice ale unui jucător, pentru cardul din clasament și profilul public: categoria de vârstă
+ * (calculată, nu data nașterii), poziția preferată și piciorul dominant. Fără date de contact.
+ */
+function publicDetails(player: { dateOfBirth: Date | null; preferredPosition: PlayerPosition | null; dominantFoot: DominantFoot | null }) {
+  return {
+    ageCategory: player.dateOfBirth ? matchCategoryFromBirth(player.dateOfBirth) : null as MatchAgeCategory | null,
+    preferredPosition: player.preferredPosition,
+    dominantFoot: player.dominantFoot,
+  };
+}
 
 /**
  * US-17: listă paginată în baza de date. Pozițiile din listă sunt consecutive și departajate alfabetic;
@@ -61,7 +78,7 @@ export async function listLeaderboard({ page, pageSize, ageCategory }: Leaderboa
 
   const rows = await prisma.$queryRaw<LeaderboardRow[]>`
     WITH ranked_players AS (
-      SELECT id, name, rank_points AS points, date_of_birth,
+      SELECT id, name, rank_points AS points, date_of_birth, preferred_position, dominant_foot,
         ROW_NUMBER() OVER (
           ORDER BY rank_points DESC, lower(COALESCE(name, '')) ASC, id ASC
         )::int AS "globalPosition"
@@ -69,24 +86,44 @@ export async function listLeaderboard({ page, pageSize, ageCategory }: Leaderboa
       WHERE role IN ('PLAYER'::"UserRole", 'CHAMPIONSHIP_ORGANIZER'::"UserRole", 'ADMIN'::"UserRole")
     ),
     filtered_players AS (
-      SELECT id, name, points, "globalPosition",
+      SELECT id, name, points, "globalPosition", date_of_birth, preferred_position, dominant_foot,
         ROW_NUMBER() OVER (
           ORDER BY points DESC, lower(COALESCE(name, '')) ASC, id ASC
         )::int AS position
       FROM ranked_players
       ${ageCondition}
     )
-    SELECT id, name, points, position, "globalPosition"
+    SELECT id, name, points, position, "globalPosition", date_of_birth AS "dateOfBirth",
+      preferred_position AS "preferredPosition", dominant_foot AS "dominantFoot"
     FROM filtered_players
     ORDER BY points DESC, lower(COALESCE(name, '')) ASC, id ASC
     LIMIT ${pageSize + 1} OFFSET ${(page - 1) * pageSize}
   `;
 
   return {
-    players: rows.slice(0, pageSize),
+    players: rows.slice(0, pageSize).map(({ dateOfBirth, preferredPosition, dominantFoot, ...row }) => ({
+      ...row, ...publicDetails({ dateOfBirth, preferredPosition, dominantFoot }),
+    })),
     page,
     pageSize,
     hasMore: rows.length > pageSize,
+  };
+}
+
+/**
+ * Profilul public al unui jucător din clasament: numele, rank-ul, detaliile publice și numărul de meciuri
+ * jucate (cu rezultat). Doar pentru rolurile care apar în clasament; telefonul, emailul și data nașterii nu se trimit.
+ */
+export async function getPlayerProfile(id: string) {
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, name: true, role: true, rankPoints: true, dateOfBirth: true, preferredPosition: true, dominantFoot: true },
+  });
+  if (!user || !RANKED_ROLES.includes(user.role)) throw new AppError(404, "PLAYER_NOT_FOUND", "Jucătorul nu există.");
+  const matchesPlayed = await prisma.matchParticipant.count({ where: { userId: id, match: { status: "FINISHED" } } });
+  return {
+    id: user.id, name: user.name, ...publicDetails(user),
+    rank: await getRankStanding(user), matchesPlayed,
   };
 }
 

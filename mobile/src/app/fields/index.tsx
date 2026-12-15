@@ -63,7 +63,7 @@ export default function FieldsScreen() {
             icon="🏟️"
             title={f.nume}
             subtitle={`📍 ${f.adresa}
-👥 ${f.numarJucatori} jucători recomandați`}
+👤 ${f.admin.name ?? "Administrator fără nume"} · 👥 ${f.numarJucatori} jucători`}
             right={<Badge label={sectorLabel(f.sector)} />}
             onPress={() => router.push({ pathname: "/fields/[id]", params: { id: f.id } })}
           />

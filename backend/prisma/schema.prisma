@@ -49,7 +49,12 @@ model User {
   email             String          @unique
   passwordHash      String          @map("password_hash")
   role              UserRole
+  // Numele afișat peste tot: porecla sau, fără ea, „Prenume Nume”. Calculat de buildDisplayName la
+  // fiecare modificare a profilului (modules/profile/display-name.ts); nu se scrie direct.
   name              String?         @db.VarChar(128)
+  firstName         String?         @map("first_name") @db.VarChar(128)
+  lastName          String?         @map("last_name") @db.VarChar(128)
+  nickname          String?         @db.VarChar(30)
   dateOfBirth       DateTime?       @map("date_of_birth") @db.Date
   preferredPosition PlayerPosition? @map("preferred_position")
   dominantFoot      DominantFoot?   @map("dominant_foot")
@@ -67,6 +72,7 @@ model User {
   submittedMatchResults Match[]            @relation("MatchResultSubmitter")
   correctedMatchResults Match[]            @relation("MatchResultCorrector")
   matchParticipations   MatchParticipant[]
+  matchMessages         MatchMessage[]
   championships         Championship[]
   championshipParticipations  ChampionshipParticipant[]
   
@@ -163,6 +169,7 @@ model Reservation {
   createdAt      DateTime           @default(now()) @map("created_at")
   decidedAt      DateTime?          @map("decided_at")
   notifications  Notification[]
+  // US-08: creat în aceeași tranzacție cu rezervarea, deci există mereu (Prisma cere totuși „?” pe partea aceasta).
   match          Match?
 
   @@index([fieldId, status, date])
@@ -216,9 +223,12 @@ model Match {
   startsAt      DateTime           @map("starts_at") @db.Timestamptz(3)
   endsAt        DateTime           @map("ends_at") @db.Timestamptz(3)
   maxPlayers    Int                @map("max_players")
-  ageCategory   MatchAgeCategory   @map("age_category")
+  // Categoriile de vârstă care se pot înscrie (cel puțin una, validat în API).
+  ageCategories MatchAgeCategory[] @map("age_categories")
   createdAt     DateTime           @default(now()) @map("created_at")
   participants  MatchParticipant[]
+  // US-18: null după ce conversația a fost ștearsă.
+  conversation  MatchConversation?
 
   // US-14: rezultatul. Scorurile sunt setate exact când meciul e FINISHED (constrângere în baza de date).
   status              MatchStatus @default(SCHEDULED)
@@ -254,6 +264,35 @@ model MatchParticipant {
   @@id([matchId, userId])
   @@index([userId])
   @@map("match_participants")
+}
+
+// US-18: conversația unui meci. Se creează odată cu meciul și se șterge, cu tot cu mesaje, la 5 zile
+// după încheierea lui. Membrii nu se salvează separat: sunt participanții meciului (MatchParticipant).
+model MatchConversation {
+  matchId   String         @id @map("match_id") @db.Uuid
+  match     Match          @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now()) @map("created_at")
+  messages  MatchMessage[]
+
+  @@map("match_conversations")
+}
+
+model MatchMessage {
+  // Crescător în ordinea trimiterii, deci ordonează mesajele și servește drept cursor la paginare.
+  id           Int               @id @default(autoincrement())
+  matchId      String            @map("match_id") @db.Uuid
+  conversation MatchConversation @relation(fields: [matchId], references: [matchId], onDelete: Cascade)
+  authorId     String            @map("author_id") @db.Uuid
+  author       User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  // Ales de aplicație: un mesaj retrimis după o eroare de rețea nu se salvează de două ori.
+  clientId     String            @map("client_id") @db.VarChar(64)
+  text         String            @db.VarChar(1000)
+  createdAt    DateTime          @map("created_at")
+
+  @@unique([matchId, authorId, clientId])
+  @@index([matchId, id])
+  @@index([authorId])
+  @@map("match_messages")
 }
 
 model Championship {

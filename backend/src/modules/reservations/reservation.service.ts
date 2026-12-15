@@ -1,6 +1,7 @@
 import type { Prisma, Reservation } from "../../generated/prisma/client";
 import { AppError } from "../../errors/app-error";
 import { prisma } from "../../lib/prisma";
+import { createMatchForReservation } from "../matches/match.service";
 import { lockField, lockOwnedField } from "../teren/field-lock";
 import { rangesOverlap } from "../teren/free-slots";
 import { formatTime, toMinutes } from "../teren/schedule.schemas";
@@ -20,6 +21,7 @@ function isOverlapViolation(error: unknown): boolean {
   return JSON.stringify(error, Object.getOwnPropertyNames(error ?? {})).includes("reservations_no_active_overlap");
 }
 
+/** US-07/US-08: rezervarea și meciul ei se creează împreună; nu există rezervare fără meci. */
 export async function createReservation(fieldId: string, playerId: string, input: CreateReservationInput) {
   const date = toDbDate(input.date);
   const startsAt = toMinutes(input.startsAt);
@@ -43,12 +45,13 @@ export async function createReservation(fieldId: string, playerId: string, input
         throw new AppError(409, "INTERVAL_RESERVED", "Intervalul se suprapune cu o rezervare aprobată sau în așteptare.");
       }
       const reservation = await tx.reservation.create({ data: { fieldId, playerId, date, startsAt, endsAt, ...times } });
-      // Rezervarea și notificarea se salvează împreună: niciuna nu poate lipsi la succes.
+      const { match, warnings } = await createMatchForReservation(tx, reservation, input);
+      // Rezervarea, meciul și notificarea se salvează împreună: niciuna nu poate lipsi la succes.
       await tx.notification.create({ data: {
         recipientId: field.adminId, reservationId: reservation.id, type: "RESERVATION_REQUESTED",
         message: `Cerere nouă de rezervare: ${input.date}, ${formatTime(startsAt)}–${formatTime(endsAt)}. Este necesară aprobarea ta.`,
       } });
-      return presentReservation(reservation);
+      return { reservation: presentReservation(reservation), match, warnings };
     });
   } catch (error) {
     if (isOverlapViolation(error)) {
@@ -73,7 +76,7 @@ export async function decideReservation(fieldId: string, ownerId: string, reserv
     await tx.notification.create({ data: {
       reservationId, recipientId: reservation.playerId,
       type: status === "APPROVED" ? "RESERVATION_APPROVED" : "RESERVATION_REJECTED",
-      message: `Rezervarea din ${reservation.date.toISOString().slice(0, 10)}, ${formatTime(reservation.startsAt)}–${formatTime(reservation.endsAt)} a fost ${status === "APPROVED" ? "aprobată" : "respinsă"}.`,
+      message: `Rezervarea din ${reservation.date.toISOString().slice(0, 10)}, ${formatTime(reservation.startsAt)}–${formatTime(reservation.endsAt)} a fost ${status === "APPROVED" ? "aprobată. Meciul tău e acum vizibil și te poți înscrie" : "respinsă, deci meciul nu se mai joacă"}.`,
     } });
     return presentReservation(updated);
   });
@@ -84,7 +87,8 @@ async function listReservations(where: Prisma.ReservationWhereInput, query: Rese
   const records = await prisma.reservation.findMany({
     where: { ...where, status, ...(date ? { date: new Date(`${date}T00:00:00.000Z`) } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * pageSize, take: pageSize + 1,
-    include: { field: { select: { id: true, nume: true, adresa: true } }, player: { select: { id: true, name: true } } },
+    include: { field: { select: { id: true, nume: true, adresa: true } }, player: { select: { id: true, name: true } },
+      match: { select: { id: true, maxPlayers: true, ageCategories: true } } },
   });
   return { reservations: records.slice(0, pageSize).map(presentReservation), page, pageSize, hasMore: records.length > pageSize };
 }

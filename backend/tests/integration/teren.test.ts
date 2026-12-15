@@ -15,7 +15,7 @@ let admin: Account;
 const valid = { nume: "Sintetic Titan", adresa: "Bd. Nicolae Grigorescu 12", sector: "SECTOR_3", numarJucatori: 10 };
 
 async function account(role: UserRole): Promise<Account> {
-  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", phoneNumber: "+40700000000" } });
+  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", firstName: "Test", lastName: "Test", phoneNumber: "+40700000000" } });
   const { token, tokenHash } = generateSessionToken();
   await prisma.session.create({ data: { tokenHash, userId: user.id, expiresAt: new Date(Date.now() + 3600000) } });
   return { id: user.id, authorization: `Bearer ${token}` };
@@ -40,6 +40,8 @@ describe("POST /api/terenuri", () => {
   it("creează terenul cu proprietarul din sesiune, iar terenul apare în listă și la detaliu", async () => {
     const response = await create({ ...valid, nume: "  Sintetic Titan  " }).expect(201);
     expect(response.body.field).toMatchObject({ ...valid, adminId: owner.id });
+    // Numele administratorului se vede pe teren, fără date de contact.
+    expect(response.body.field.admin).toEqual({ id: owner.id, name: "Test" });
 
     const list = await request(app).get("/api/terenuri").set("Authorization", player.authorization).expect(200);
     expect(list.body).toMatchObject({ page: 1, pageSize: 20, hasMore: false });

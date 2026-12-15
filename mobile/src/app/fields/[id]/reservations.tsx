@@ -19,7 +19,7 @@ import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
 import { decideReservation, listFieldReservations, type Reservation } from "@/features/reservations/api";
 import { dateParts, formatDay, relativeDay } from "@/lib/datetime";
-import { reservationStatuses, type ReservationStatus } from "@/lib/labels";
+import { countLabel, matchCategoriesLabel, reservationStatuses, type ReservationStatus } from "@/lib/labels";
 import { errorMessage, useResource } from "@/lib/use-resource";
 import { ReservationStatusBadge } from "@/features/reservations/status-badge";
 import { colors } from "@/theme";
@@ -96,6 +96,11 @@ export default function FieldReservationsScreen() {
                     <ReservationStatusBadge status={r.status} />
                   </View>
                   <Text style={styles.muted}>{relativeDay(r.date)}</Text>
+                  {r.match && (
+                    <Text style={styles.muted}>
+                      👥 {countLabel(r.match.maxPlayers, "jucător", "jucători")} · {matchCategoriesLabel(r.match.ageCategories)}
+                    </Text>
+                  )}
                   <View style={styles.player}>
                     <Avatar name={r.player?.name ?? null} size={26} />
                     <Text style={styles.playerName} numberOfLines={1}>

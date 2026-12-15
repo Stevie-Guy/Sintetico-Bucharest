@@ -8,13 +8,6 @@ const categories: Record<AgeCategory, MatchAgeCategory> = {
   [AgeCategory.Seniori]: "SENIOR", [AgeCategory.Veterani35Plus]: "VETERANS_35_PLUS",
 };
 
-export function validateMatchTime(startsAt: Date, reservation: { startsAtUtc: Date; endsAtUtc: Date }, now = new Date()) {
-  if (startsAt <= now) throw new AppError(400, "MATCH_IN_PAST", "Meciul trebuie să înceapă în viitor.");
-  if (startsAt < reservation.startsAtUtc || startsAt >= reservation.endsAtUtc) {
-    throw new AppError(400, "OUTSIDE_RESERVATION", "Ora meciului trebuie să fie în intervalul rezervat.");
-  }
-}
-
 /** Categoria de meci (și de campionat) corespunzătoare datei nașterii. */
 export function matchCategoryFromBirth(dateOfBirth: Date, now = new Date()): MatchAgeCategory {
   return categories[calculateAgeCategory(dateOfBirth, now)];
@@ -25,10 +18,37 @@ export function matchCategoryLabel(category: MatchAgeCategory): string {
   return (Object.keys(categories) as AgeCategory[]).find((label) => categories[label] === category) ?? category;
 }
 
-export function requireMatchingAge(dateOfBirth: Date | null, category: MatchAgeCategory, now = new Date()) {
+export function requireMatchingAge(dateOfBirth: Date | null, allowed: readonly MatchAgeCategory[], now = new Date()) {
   if (!dateOfBirth) throw new AppError(400, "DATE_OF_BIRTH_REQUIRED", "Completează data nașterii în profil înainte de înscriere.");
-  if (matchCategoryFromBirth(dateOfBirth, now) !== category) {
-    throw new AppError(403, "AGE_CATEGORY_MISMATCH", "Categoria ta de vârstă nu corespunde meciului.");
+  // Meciul poate avea mai multe categorii: jucătorul trebuie să fie în oricare dintre ele.
+  const category = matchCategoryFromBirth(dateOfBirth, now);
+  if (!allowed.includes(category)) {
+    throw new AppError(403, "AGE_CATEGORY_MISMATCH",
+      `Categoria ta de vârstă (${matchCategoryLabel(category)}) nu corespunde. ` +
+        `${allowed.length === 1 ? "Categoria" : "Categoriile"} meciului: ${allowed.map(matchCategoryLabel).join(", ")}.`);
+  }
+}
+
+interface JoinableMatch {
+  startsAt: Date; endsAt: Date; maxPlayers: number; participantCount: number; ageCategories: readonly MatchAgeCategory[];
+}
+
+/** US-10: condițiile de înscriere pentru un jucător neînscris la un meci cu rezervarea aprobată. */
+export function requireCanJoin(match: JoinableMatch, dateOfBirth: Date | null, now = new Date()) {
+  if (match.endsAt <= now) throw new AppError(409, "MATCH_ENDED", "Meciul s-a încheiat.");
+  if (match.startsAt <= now) throw new AppError(409, "MATCH_STARTED", "Meciul a început deja.");
+  if (match.participantCount >= match.maxPlayers) throw new AppError(409, "MATCH_FULL", "Meciul nu mai are locuri libere.");
+  requireMatchingAge(dateOfBirth, match.ageCategories, now);
+}
+
+/** De ce nu se poate înscrie jucătorul (aceleași reguli și mesaje ca la înscriere); null dacă se poate. */
+export function joinBlock(match: JoinableMatch, dateOfBirth: Date | null, now = new Date()) {
+  try {
+    requireCanJoin(match, dateOfBirth, now);
+    return null;
+  } catch (err) {
+    if (err instanceof AppError) return { code: err.code, message: err.message };
+    throw err;
   }
 }
 

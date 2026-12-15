@@ -9,10 +9,10 @@ const app = createApp();
 type Account = { id: string; token: string };
 let owner: Account, otherOwner: Account, player: Account, otherPlayer: Account;
 let fieldId: string, date: string;
-const slot = { startsAt: "12:00", durationMinutes: 60 };
+const slot = { startsAt: "12:00", durationMinutes: 60, maxPlayers: 10, ageCategories: ["SENIOR"] };
 
 async function account(role: UserRole): Promise<Account> {
-  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", phoneNumber: "+40700000000" } });
+  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", firstName: "Test", lastName: "Test", phoneNumber: "+40700000000" } });
   const session = generateSessionToken();
   await prisma.session.create({ data: { tokenHash: session.tokenHash, userId: user.id, expiresAt: new Date(Date.now() + 3600000) } });
   return { id: user.id, token: `Bearer ${session.token}` };

@@ -14,12 +14,11 @@ import {
   Segmented,
   uiStyles,
 } from "@/components/ui";
-import { useProfileGate } from "@/features/profile/profile-gate";
 import { useSession } from "@/features/auth/use-session";
 import { listMyReservations } from "@/features/reservations/api";
 import { ReservationStatusBadge } from "@/features/reservations/status-badge";
 import { dateParts, relativeDay } from "@/lib/datetime";
-import { reservationStatuses, type ReservationStatus } from "@/lib/labels";
+import { countLabel, matchCategoriesLabel, reservationStatuses, type ReservationStatus } from "@/lib/labels";
 import { useResource } from "@/lib/use-resource";
 import { colors } from "@/theme";
 
@@ -28,7 +27,6 @@ const filterOptions = [{ value: "ALL" as const, label: "Toate" }, ...reservation
 // US-07: rezervările jucătorului și starea lor.
 export default function MyReservationsScreen() {
   const session = useSession();
-  const { requireProfile } = useProfileGate();
   const [status, setStatus] = useState<ReservationStatus | null>(null);
   const list = useResource(
     () => (session ? listMyReservations(session.token, { status: status ?? undefined }) : Promise.resolve(null)),
@@ -37,6 +35,7 @@ export default function MyReservationsScreen() {
 
   if (!session) return <Redirect href="/" />;
   const reservations = list.data?.reservations ?? [];
+  const openMatch = (id: string) => router.push({ pathname: "/matches/[id]", params: { id } });
 
   return (
     <Screen onRefresh={list.reload} refreshing={false}>
@@ -46,7 +45,7 @@ export default function MyReservationsScreen() {
         selected={status ?? "ALL"}
         onSelect={(v) => setStatus(v === "ALL" ? null : v)}
       />
-      <Hint>Cu o rezervare aprobată poți crea un meci.</Hint>
+      <Hint>Fiecare rezervare are un meci. Ceilalți jucători îl văd după ce administratorul terenului aprobă rezervarea.</Hint>
 
       {list.loading && !list.data ? (
         <LoadingState />
@@ -56,7 +55,7 @@ export default function MyReservationsScreen() {
         <EmptyState
           icon="📅"
           title="Nicio rezervare"
-          message="Alege un teren ca să rezervi un interval."
+          message="Alege un teren ca să rezervi un interval și să creezi un meci."
           action={<SecondaryButton label="Caută un teren" icon="🏟️" onPress={() => router.push("/fields")} />}
         />
       ) : (
@@ -80,11 +79,16 @@ export default function MyReservationsScreen() {
                       📍 {r.field.adresa}
                     </Text>
                   ) : null}
+                  {r.match && (
+                    <Text style={styles.muted}>
+                      👥 {countLabel(r.match.maxPlayers, "jucător", "jucători")} · {matchCategoriesLabel(r.match.ageCategories)}
+                    </Text>
+                  )}
                 </View>
               </View>
-              {r.status === "APPROVED" && (
+              {r.match && (
                 <View style={styles.action}>
-                  <LinkButton label="⚽ Creează un meci ›" onPress={() => requireProfile("crea un meci", () => router.push("/matches/new"))} />
+                  <LinkButton label="⚽ Vezi meciul ›" onPress={() => openMatch(r.match!.id)} />
                 </View>
               )}
             </Card>

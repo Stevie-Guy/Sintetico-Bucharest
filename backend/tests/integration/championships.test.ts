@@ -12,7 +12,7 @@ const dobAged = (age: number) => new Date(`${year - age - 1}-01-01T00:00:00Z`);
 let organizer: Account;
 
 async function account(role: UserRole = "PLAYER", dateOfBirth: Date | null = dobAged(25)): Promise<Account> {
-  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", phoneNumber: "+40700000000", dateOfBirth } });
+  const user = await prisma.user.create({ data: { email: `${randomUUID()}@example.com`, passwordHash: "unused", role, name: "Test", firstName: "Test", lastName: "Test", phoneNumber: "+40700000000", dateOfBirth } });
   const session = generateSessionToken();
   await prisma.session.create({ data: { tokenHash: session.tokenHash, userId: user.id, expiresAt: new Date(Date.now() + 3600000) } });
   return { id: user.id, token: `Bearer ${session.token}` };
